@@ -1,0 +1,16 @@
+{
+  "title": "Demo only: y = 50 x (alignment test, not lab data)",
+  "x": [0, 2, 4, 6, 8, 10, 12, 14],
+  "y": [0, 100, 200, 300, 400, 500, 600, 700],
+  "xlabel": "x (cm)",
+  "ylabel": "y",
+  "x0": 0, "xstep": 1,
+  "y0": 0, "ystep": 50,
+  "ox": 2, "oy": 2,
+  "landscape": false,
+  "line": "straight",
+  "point_values": true,
+  "xlabels_every": 2,
+  "ylabels_every": 2,
+  "note": "x: 1 cm = 1 unit, y: 1 cm = 50 units, origin 2 cm from the grid's left and bottom lines"
+}

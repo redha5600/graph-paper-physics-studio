@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use this software in a lab report or publication, please cite it as below."
+title: "Graph Paper & Digital Figure Physics Studio"
+type: software
+authors:
+  - family-names: "Al-Musawi"
+    given-names: "Ridha Abbas Ibrahim"
+    orcid: "https://orcid.org/0009-0002-3692-4670"
+    affiliation: "Al-Nahrain University, Baghdad"
+version: "0.1.0"
+date-released: "2026-12-19"
+license: MIT
+repository-code: "https://github.com/redha5600/graph-paper-physics-studio"
+keywords:
+  - physics
+  - graph-paper
+  - lab-reports
+  - fwhm
+  - matplotlib
+  - a4-printing

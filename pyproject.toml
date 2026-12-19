@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "graph-paper-physics-studio"
+version = "0.1.0"
+description = "True-scale A4 (1 cm = 1 cm) graph-paper printing and publication-grade digital report figure generator for physics labs, with printer calibration, photopeak FWHM, stdlib Excel (.xlsx) import, STIX LaTeX labels, and a headless AI CLI/JSON bridge."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+authors = [{name = "Ridha Abbas Ibrahim Al-Musawi"}]
+dependencies = [
+    "matplotlib>=3.8.0",
+    "numpy>=1.26.0",
+]
+
+[project.urls]
+Repository = "https://github.com/redha5600/graph-paper-physics-studio"
