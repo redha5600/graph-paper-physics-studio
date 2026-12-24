@@ -6,7 +6,11 @@ Usage (from this folder):
       --analysis photo_peak | linear_fit           the photopeak (E max, E1, E2, FWHM, R) or the least-squares line, worked out,
                                                    drawn on the sheet, and its steps printed for the report
       --peak-from X                                look for the photopeak above this x (past the noise and the Compton edge)
+      --background X1,X2                           take a background away first: the straight line between the readings at these two x,
+                                                   one on each side of the photopeak
       --columns 2,3                                which two columns are x and y, when they are not the first two
+      --columns 1,2,3,4                            x, then up to four y: several series on one sheet, each with its colour and mark
+      --xlabel, --ylabel TEXT                      the titles of the axes, instead of the table's own
       --landscape                                  x along the long side of the sheet
       --real-paper                                 no grid is printed: the sheet in the printer is real graph paper
   py graph_on_paper.py --calibrate              -> calibration.pdf  (print it once on plain paper, then on graph paper)
@@ -26,12 +30,13 @@ spec.json:
   ox, oy          : origin position in cm from the grid's left / bottom line (default 2, 2)
   landscape       : true = x axis along the long side of the paper (turn the sheet 90 deg clockwise to read it)
   line            : "straight" | "smooth" | "none"
+  series          : optional other series on the same sheet: [{"x", "y", "name", "curve", "line_color", "marker", "marker_color"}, ...]
   curve           : optional [[x, y], ...] drawn as a line instead of joining the points
   xlabels_every, ylabels_every : print a number every N cm (default 1)
   point_values    : true = write each y value beside its point
   title, note     : optional text above / below the grid
   grid            : "print" = draw a full graph-paper grid (mm / cm / 5 cm) for printing on plain white paper
-  marker          : "o" = MATLAB-like open circles (default: red crosses); marker_color, line_color, line_width
+  marker          : "o", "s", "^" or "D" = open marks, "o" as MATLAB has them (default: red crosses); marker_color, line_color, line_width
   segments        : optional [[x1, y1, x2, y2], ...] dashed guide lines (data units)
   texts           : optional [[x, y, "text", "left"|"right"|"center"], ...] labels (data units)
 
@@ -44,6 +49,7 @@ import json, sys, os, argparse, time, zipfile
 from pathlib import Path
 import matplotlib
 matplotlib.use('Agg')
+import matplotlib.ft2font
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.collections import LineCollection
@@ -51,7 +57,7 @@ from matplotlib.patches import Rectangle
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 A4W, A4H = 210.0, 297.0
-FONT = {'family': 'serif', 'serif': ['Times New Roman', 'STIXGeneral', 'DejaVu Serif']}
+FONT = {'family': 'serif', 'serif': ['Times New Roman', 'STIXGeneral', 'DejaVu Serif', 'DejaVu Sans']}      # the last has Arabic letters where there is no Times
 plt.rc('font', **FONT)
 plt.rc('mathtext', fontset='stix')
 
@@ -170,6 +176,23 @@ def smooth_path(pts, n=12):
     return out
 
 
+def arabic_trouble(spec):
+    """What would spoil Arabic text in this graph, in words; '' when nothing would."""
+    texts = [t for t in _texts(spec) if any('\u0600' <= c <= '\u06ff' for c in t)]
+    if texts and not hasattr(matplotlib.ft2font, '__libraqm_version__'):
+        return 'this matplotlib writes Arabic letters apart and backwards: pip install -U matplotlib (3.11 or newer, on Python 3.11 or newer)'
+    mixed = next((t for t in texts if '$' in t), '')
+    return f'Arabic and $...$ in one text come out apart: write the symbol without the dollars in "{mixed}"' if mixed else ''
+
+
+def _texts(v):
+    if isinstance(v, str):
+        yield v
+    elif isinstance(v, (dict, list, tuple)):
+        for w in v.values() if isinstance(v, dict) else v:
+            yield from _texts(w)
+
+
 def fmt(v, step=1.0):
     """A number on an axis, as short as it can be without losing anything: 0.3, 1234567, 6e-10."""
     if abs(v) < 1e-9 * abs(step):
@@ -220,6 +243,12 @@ def build_figure(spec, preview=False, settings=None):
     if line != 'none' and len(path) > 1:
         q = [P(u, v) for u, v in path]
         ax.plot([p[0] for p in q], [p[1] for p in q], color=spec.get('line_color', '#1f4e79'), lw=spec.get('line_width', 0.9), solid_joinstyle='round')
+    more = [(m, [(U(x), V(y)) for x, y in zip(m['x'], m['y'])]) for m in spec.get('series') or []]
+    for m, at in more:
+        way = [(U(x), V(y)) for x, y in m['curve']] if m.get('curve') else (smooth_path(at) if m.get('line') == 'smooth' else at)
+        if m.get('line') != 'none' and len(way) > 1:
+            q = [P(u, v) for u, v in way]
+            ax.plot([p[0] for p in q], [p[1] for p in q], color=m.get('line_color', '#444'), lw=spec.get('line_width', 0.9), solid_joinstyle='round')
     for sg in spec.get('segments', []):   # dashed guide lines in data units: [x1, y1, x2, y2, (color)]
         a, b = P(U(sg[0]), V(sg[1])), P(U(sg[2]), V(sg[3]))
         col = sg[4] if len(sg) > 4 else '#444'
@@ -227,13 +256,19 @@ def build_figure(spec, preview=False, settings=None):
     for t in spec.get('texts', []):                    # [x, y, "text", "left"|"right"|"center", (color)]
         text(ax, P, U(t[0]), V(t[1]), t[2], 7.5, ha=(t[3] if len(t) > 3 else 'left'), rot=rot, color=(t[4] if len(t) > 4 else '#111'),
              weight='bold' if len(t) > 4 else 'normal')
-    b = spec.get('box')   # white box inside the grid: {"u": cm from left, "v": top in cm from bottom, "w": width cm, "lines": [...], "bold": n}
+    b = spec.get('box')   # white box inside the grid: {"u": cm from left, "v": top in cm from bottom, "w": width cm, "lines": [...], "bold": n,
+                          # "keys": [[line number, colour, mark], ...] a mark before a line, to say which series it names}
     if b and b.get('lines') is not None:
         lh = b.get('line_h', 0.42); hgt = lh * len(b['lines']) + 0.3
         (xa, ya), (xb, yb) = P(b['u'], b['v']), P(b['u'] + b['w'], b['v'] - hgt)
         ax.add_patch(Rectangle((min(xa, xb), min(ya, yb)), abs(xb - xa), abs(yb - ya), facecolor='white', edgecolor='#333', lw=0.5, zorder=4))
+        keys = {k[0]: k[1:] for k in b.get('keys', [])}
+        for i, (colour, mark) in keys.items():
+            (x1, y1), (x2, y2), (xm, ym) = (P(b['u'] + d, b['v'] - 0.33 - i * lh) for d in (0.15, 0.85, 0.5))
+            ax.plot([x1, x2], [y1, y2], color=colour, lw=0.9, zorder=5)
+            ax.plot([xm], [ym], marker=mark, ms=3.2, mfc='white', mec=colour, mew=0.7, zorder=6)
         for i, line_txt in enumerate(b['lines']):
-            text(ax, P, b['u'] + 0.15, b['v'] - 0.33 - i * lh, line_txt, b.get('size', 7.5), ha='left', rot=rot, zorder=6,
+            text(ax, P, b['u'] + (1.0 if i in keys else 0.15), b['v'] - 0.33 - i * lh, line_txt, b.get('size', 7.5), ha='left', rot=rot, zorder=6,
                  weight='bold' if i < b.get('bold', 1) else 'normal')
     # tables inside the grid, e.g. the readings:
     # {"u": cm from left, "v": top in cm from bottom, "cols": [width cm, ...], "rows": [[cell, ...], ...],
@@ -261,10 +296,14 @@ def build_figure(spec, preview=False, settings=None):
                     text(ax, P, u + cw[j] / 2, y0 - (i + 0.5) * lh, str(cell), tb.get('size', 7.3), rot=rot, zorder=6,
                          weight='bold' if i < nh else 'normal')
                 u += cw[j]
+    for m, at in more:
+        for u, v in at:
+            x, y = P(u, v)
+            ax.plot([x], [y], marker=m.get('marker', 'o'), ms=3.2, mfc='white', mec=m.get('marker_color', '#444'), mew=0.7, zorder=5)
     for (u, v), yv in zip(pts, ysd):
         x, y = P(u, v)
-        if spec.get('marker') == 'o':   # MATLAB-like open circles
-            ax.plot([x], [y], marker='o', ms=3.2, mfc='white', mec=spec.get('marker_color', '#A2142F'), mew=0.7, zorder=5)
+        if spec.get('marker') in ('o', 's', '^', 'D'):   # open marks, as MATLAB has them
+            ax.plot([x], [y], marker=spec['marker'], ms=3.2, mfc='white', mec=spec.get('marker_color', '#A2142F'), mew=0.7, zorder=5)
         else:
             ax.plot([x - 1.2, x + 1.2], [y - 1.2, y + 1.2], color='#c00000', lw=0.7)
             ax.plot([x - 1.2, x + 1.2], [y + 1.2, y - 1.2], color='#c00000', lw=0.7)
@@ -274,7 +313,8 @@ def build_figure(spec, preview=False, settings=None):
         text(ax, P, 0, H + 0.4, spec['title'], 10, ha='left', rot=rot, weight='bold')
     if spec.get('note'):
         text(ax, P, 0, -0.5, spec['note'], 7.5, ha='left', rot=rot, color='#333')
-    bad = [(x, y) for (x, y), (u, v) in zip(zip(xsd, ysd), pts) if not (-1e-6 <= u <= W + 1e-6 and -1e-6 <= v <= H + 1e-6)]
+    every = [*zip(zip(xsd, ysd), pts), *(q for m, at in more for q in zip(zip(m['x'], m['y']), at))]
+    bad = [(x, y) for (x, y), (u, v) in every if not (-1e-6 <= u <= W + 1e-6 and -1e-6 <= v <= H + 1e-6)]
     return fig, bad
 
 
@@ -313,26 +353,38 @@ TABLES = ('.csv', '.tsv', '.txt', '.xlsx')
 NEEDED = ('x', 'y', 'x0', 'xstep', 'y0', 'ystep')
 
 
-def from_table(path, analysis='none', peak_from=0.0, landscape=False, real_paper=False, settings=None, columns=None):
-    """The graph of a table of readings, with a scale that fills the sheet: (spec, what was worked out, what to be warned of)."""
+def from_table(path, analysis='none', peak_from=0.0, landscape=False, real_paper=False, settings=None, columns=None,
+               background=None, xlabel='', ylabel=''):
+    """The graph of a table of readings, with a scale that fills the sheet: (spec, what was worked out, what to be warned of).
+    columns: which is x and which is y; more than two: x, then several y on one sheet."""
     if HERE not in sys.path:
         sys.path.insert(0, HERE)
     import graph_paper_core as core
-    name, warn = Path(path).name, []
-    t = core.load_xy(path, columns or (1, 2))
-    if len(t['x']) < 2:
-        raise ValueError(f'{name}: fewer than two readings in columns %d and %d (they must be numbers, x then y)' % (columns or (1, 2)))
+    name, warn, several = Path(path).name, [], columns is not None and len(columns) > 2
+    if several and analysis != 'none':
+        raise ValueError('--analysis works on one series: give it two columns, such as --columns 1,3')
+    if background and analysis != 'photo_peak':
+        raise ValueError('--background goes with --analysis photo_peak')
+    read = [core.load_xy(path, (columns[0], c)) for c in columns[1:]] if columns else [core.load_xy(path)]
+    t = read[0]
+    for r, c in zip(read, columns[1:] if columns else (2,)):
+        if len(r['x']) < 2:
+            raise ValueError(f'{name}: fewer than two readings in columns {columns[0] if columns else 1} and {c} (they must be numbers, x then y)')
     if analysis == 'photo_peak' and peak_from > max(t['x']):
         raise ValueError(f'{name}: no reading above --peak-from {peak_from:g}; the largest x is {max(t["x"]):g}')
     if t['columns'] > 2 and columns is None:
         warn.append(f"the table has {t['columns']} columns of numbers, and only the first two were drawn: \"{t['ylabel'] or 'column 2'}\" against "
                     f"\"{t['xlabel'] or 'column 1'}\". For others: --columns 2,3")
-    if t['left']:
-        warn.append(f"{t['left']} line(s) of the table are not two numbers and were left out")
-    fig = {**core.default_figure_model(1), 'x': t['x'], 'y': t['y'], 'xlabel': t['xlabel'] or 'x', 'ylabel': t['ylabel'] or 'y',
+    if any(r['left'] for r in read):
+        warn.append(f"{max(r['left'] for r in read)} line(s) of the table are not two numbers and were left out")
+    if several and not ylabel:
+        warn.append('several series and no title for their axis: say what they all are, such as --ylabel "C/R"')
+    fig = {**core.default_figure_model(1), 'x': t['x'], 'y': t['y'], 'xlabel': xlabel or t['xlabel'] or 'x', 'ylabel': ylabel or ('y' if several else t['ylabel'] or 'y'),
+           'background': background, 'series_name': t['ylabel'] or f'column {columns[1]}' if several else '',
+           'more': [{'x': r['x'], 'y': r['y'], 'name': r['ylabel'] or f'column {c}'} for r, c in zip(read[1:], (columns or ())[2:])],
            'analysis_type': analysis, 'peak_x_min': peak_from, 'curve_mode': 'matlab' if analysis == 'photo_peak' else 'straight',
            'landscape': landscape, 'grid_mode': 'paper' if real_paper else 'print', 'title_lines': ['Fig. (1)', Path(path).stem],
-           'box_mode': 'auto' if analysis != 'none' else 'hidden'}
+           'box_mode': 'auto' if analysis != 'none' or several else 'hidden'}
     spec, result = core.build_graph_spec(fig, settings or load_settings())
     if analysis != 'none' and not result['ok']:
         start = core.peak_can_start(t['x'], t['y']) if result.get('why') == 'half' else None
@@ -341,13 +393,22 @@ def from_table(path, analysis='none', peak_from=0.0, landscape=False, real_paper
     return spec, result, warn
 
 
-def two_columns(text):
+def column_numbers(text):
     try:
-        x, y = (int(v) for v in text.split(','))
-        assert x > 0 and y > 0 and x != y
-        return x, y
-    except (ValueError, AssertionError):
-        raise argparse.ArgumentTypeError('two different column numbers, x then y, such as 2,3')
+        c = tuple(int(v) for v in text.split(','))
+    except ValueError:
+        c = ()
+    if not 2 <= len(c) <= 5 or min(c) < 1 or len(set(c)) < len(c):
+        raise argparse.ArgumentTypeError('different column numbers, x then y, such as 2,3; or x and up to four y, such as 1,2,3,4')
+    return c
+
+
+def two_numbers(text):
+    try:
+        a, b = (float(v) for v in text.split(','))
+    except ValueError:
+        raise argparse.ArgumentTypeError('two x, one on each side of the peak, such as 1.7,2.3') from None
+    return a, b
 
 
 def read_spec(path):
@@ -378,7 +439,10 @@ def run():
     ap.add_argument('spec', nargs='?', help='a table of readings (.csv .tsv .txt .xlsx) or a graph spec (.json)')
     ap.add_argument('--analysis', default='none', choices=['none', 'photo_peak', 'linear_fit'], help='for a table: what to work out and draw')
     ap.add_argument('--peak-from', type=float, default=0.0, help='for a table: look for the photopeak above this x')
-    ap.add_argument('--columns', type=two_columns, default=None, metavar='X,Y', help='for a table: which columns are x and y, such as 2,3 (default 1,2)')
+    ap.add_argument('--columns', type=column_numbers, default=None, metavar='X,Y', help='for a table: which columns are x and y, such as 2,3 (default 1,2); more y for several series: 1,2,3,4')
+    ap.add_argument('--background', type=two_numbers, default=None, metavar='X1,X2', help='with photo_peak: subtract the straight line between the readings at these two x')
+    ap.add_argument('--xlabel', default='', help='for a table: the title of the x axis, instead of its own')
+    ap.add_argument('--ylabel', default='', help='for a table: the title of the y axis, instead of its own')
     ap.add_argument('--landscape', action='store_true', help='for a table: x along the long side of the sheet')
     ap.add_argument('--real-paper', action='store_true', help='for a table: print no grid, the sheet has one')
     ap.add_argument('--calibrate', action='store_true', help='the page that finds how far your printer is off')
@@ -402,7 +466,8 @@ def run():
         return
     base = os.path.splitext(a.spec)[0]
     if a.spec.lower().endswith(TABLES):
-        spec, result, warn = from_table(a.spec, a.analysis, a.peak_from, a.landscape, a.real_paper, cfg_settings, a.columns)
+        spec, result, warn = from_table(a.spec, a.analysis, a.peak_from, a.landscape, a.real_paper, cfg_settings, a.columns, a.background, a.xlabel, a.ylabel)
+        warn += filter(None, [arabic_trouble(spec)])
         out, bad = plot(spec, a.out or (base + (' - preview.pdf' if a.preview else '.pdf')), a.preview, settings=cfg_settings)
         recipe = f'{os.path.splitext(out)[0]} - graph.json'
         Path(recipe).write_text(json.dumps(spec, ensure_ascii=False, indent=1), encoding='utf-8')
@@ -423,12 +488,16 @@ def run():
         if HERE not in sys.path:
             sys.path.insert(0, HERE)
         import figure_mode
+        if arabic_trouble(spec):
+            print('WARNING:', arabic_trouble(spec))
         files, _ = figure_mode.figure(spec, os.path.splitext(a.out)[0] if a.out else base)
         print('\n'.join(files))
         return
     out_p = a.out or (base + (' - preview.pdf' if a.preview else '.pdf'))
     out, bad = plot(spec, out_p, a.preview, settings=cfg_settings)
     print(out)
+    if arabic_trouble(spec):
+        print('WARNING:', arabic_trouble(spec))
     if bad:
         print('WARNING: points outside the grid (change x0/y0/steps/origin):', bad)
 

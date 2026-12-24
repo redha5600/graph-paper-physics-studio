@@ -100,7 +100,7 @@ def build_ai_prompt(
             "You are generating a publication-grade digital plot specification for my Graph Paper Studio (figure_mode.py).\n"
             f"- Available data columns: {cols_txt} ({row_count} rows).\n"
             + (f"- Current figure settings: {cur_hint}\n" if cur_hint else "")
-            + "- Use Matplotlib STIX LaTeX mathtext inside labels/titles/legends (e.g. `$10^3/T\\ (\\mathrm{K}^{-1})$`, `$\\bar{x}$`, `$R^2$`). Keep plot labels in English/scientific symbols (avoid Arabic inside plot text).\n"
+            + "- Use Matplotlib STIX LaTeX mathtext inside labels/titles/legends (e.g. `$10^3/T\\ (\\mathrm{K}^{-1})$`, `$\\bar{x}$`, `$R^2$`). Arabic labels work with matplotlib 3.11 or newer; do not mix Arabic and `$...$` in one label.\n"
             "- Return ONLY a valid JSON object matching this exact schema (with `\"mode\": \"figure\"`), OR run the CLI directly:\n"
             f"  py -3 \"{script_path}\" --spec spec.json --out out_base\n\n"
             "Schema:\n```json\n" + schema_s + "\n```\n\n"

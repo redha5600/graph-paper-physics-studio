@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "graph-paper-physics-studio"
-version = "0.3.0"
+version = "0.4.0"
 description = "True-scale A4 (1 cm = 1 cm) graph-paper printing and digital report figures for physics labs, with printer calibration, photopeak FWHM, stdlib Excel (.xlsx) import, STIX LaTeX labels, and a headless AI CLI/JSON bridge."
 readme = "README.md"
 license = {text = "MIT"}

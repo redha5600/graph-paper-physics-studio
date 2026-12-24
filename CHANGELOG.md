@@ -2,6 +2,21 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0 the Python functions may still change between versions; the JSON specs of 0.1.0 keep working.
 
+## 0.4.0 (2026-12-24)
+
+### Added
+- **`--background X1,X2`** takes the background away before the photopeak is measured: the straight line between the readings at two x, one on each side of the peak. It is drawn on the sheet and written in the steps. A peak made 25.9 keV wide, on a sloping background, was given as 34.5 without this and is 26.2 with it.
+- **Several series on one sheet:** `--columns 1,2,3,4` is x and up to four y, each with its colour, its mark and its name in the box. `examples/three_voltages.csv` is a real example.
+- `--xlabel` and `--ylabel`, to give an axis another title than the table's.
+- A warning when Arabic text would come out wrong, and what to do. With matplotlib 3.11 Arabic titles are simply right; the guide said they were not.
+
+### Fixed
+- **A table with an empty column** (the first, or one between x and y, as copied from Excel) gave "fewer than two readings". Such a column is passed over now.
+- On a computer without Times New Roman, Arabic letters were empty boxes.
+
+### Changed
+- The README is in the order in which one uses the program; the tables of JSON keys moved to [AI_GUIDE.md](AI_GUIDE.md).
+
 ## 0.3.0 (2026-12-24)
 
 ### Added

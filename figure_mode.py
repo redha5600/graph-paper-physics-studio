@@ -86,7 +86,7 @@ PALETTES: Dict[str, List[str]] = {
 MATLAB = PALETTES["matlab"]
 
 RC: Dict[str, Any] = {
-    "font.family": "Times New Roman",
+    "font.family": ["Times New Roman", "STIXGeneral", "DejaVu Sans"],      # the last has Arabic letters where there is no Times
     "mathtext.fontset": "stix",
     "font.size": 9.5,
     "axes.linewidth": 0.8,

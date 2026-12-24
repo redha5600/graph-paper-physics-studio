@@ -91,6 +91,53 @@ class Sheet(unittest.TestCase):
             self.assertIn("fewer than two readings", r.stderr)
             self.assertNotIn("Traceback", r.stderr)
 
+    def test_the_photopeak_on_a_background(self) -> None:
+        xs = list(range(600, 725, 4))
+        for slope in (-0.8, 0.0, 1.1):
+            ys = [round(900 * math.exp(-((x - 662) / 11) ** 2 / 2) + 400 + slope * (x - 600)) for x in xs]
+            net = gpc.analyse_photo_peak(xs, ys, background=(620, 704), xlabel="E (keV)", ylabel="N")
+            raw = gpc.analyse_photo_peak(xs, ys, xlabel="E (keV)", ylabel="N")
+            self.assertAlmostEqual(net["FWHM"] / (STATED * 11), 1, delta=0.03)               # the width it was made with
+            self.assertAlmostEqual(net["PP"] / 900, 1, delta=0.03)
+            self.assertTrue(not raw["ok"] or raw["FWHM"] > 1.2 * STATED * 11, "without it the peak is too wide")
+            self.assertAlmostEqual(gpc.background_at(net, 662), 400 + slope * 62, delta=3)
+            self.assertIn("Background: B = ", net["steps_text"])
+            spec, _ = gpc.build_graph_spec({**gpc.default_figure_model(1), "x": xs, "y": ys, "xlabel": "E (keV)", "ylabel": "N", "peak_x_min": 0, "background": [620, 704]})
+            self.assertEqual(spec["segments"][-1][:3:2], [620, 704])
+        self.assertEqual(gpc.analyse_photo_peak(xs, ys, background=(620, 624))["why"], "background")
+        self.assertEqual(gpc.analyse_photo_peak([1, 2, 3, 4, 5, 6], [9, 5, 3, 3, 5, 9], background=(1, 6))["why"], "background")
+
+    def test_several_series_on_one_sheet(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "three.csv"
+            p.write_bytes((ROOT / "examples" / "three_voltages.csv").read_bytes())
+            r = run(p, "--columns", "1,2,3,4", "--ylabel", "C/R")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            spec = json.loads((Path(d) / "three - graph.json").read_text(encoding="utf-8"))
+            self.assertEqual((len(spec["series"]), spec["ylabel"], spec["box"]["lines"][-3:]), (2, "C/R", ["730 V", "740 V", "750 V"]))
+            self.assertEqual(len({k[1] for k in spec["box"]["keys"]} & {"#0072BD", *(m["line_color"] for m in spec["series"])}), 3)
+            spec["series"][1]["y"][0] = 99999                                                 # a reading off the sheet is told, whichever series it is of
+            drawn, bad = gop.build_figure(spec)
+            gop.plt.close(drawn)
+            self.assertEqual([y for _x, y in bad], [99999])
+            for args in (["--columns", "1,2,3", "--analysis", "photo_peak"], ["--columns", "1,2,3,4,5,6"], ["--background", "1,2"], ["--analysis", "photo_peak", "--background", "x"]):
+                r = run(p, *args)
+                self.assertNotEqual(r.returncode, 0, args)
+                self.assertNotIn("Traceback", r.stderr, args)
+
+    def test_a_column_empty_from_top_to_bottom_is_no_column(self) -> None:
+        for text in ("\tV\tI\n\t1\t10\n\t2\t20", "V\t\tI\n1\t\t10\n2\t\t20"):
+            r = gpc.parse_pasted_xy(text)
+            self.assertEqual((r["x"], r["y"], r["xlabel"], r["ylabel"]), ([1, 2], [10, 20], "V", "I"))
+        r = gpc.parse_pasted_xy("V\tI\tT\n1\t10\t100\n2\t\t200\n3\t30\t300")               # one empty cell is a reading left out, not the next column's
+        self.assertEqual((r["x"], r["y"], r["left"]), ([1, 3], [10, 30], 1))
+
+    def test_arabic_titles(self) -> None:
+        new = hasattr(gop.matplotlib.ft2font, "__libraqm_version__")
+        self.assertEqual(gop.arabic_trouble({"xlabel": "V $x$"}), "")
+        self.assertEqual("" if new else "pip", gop.arabic_trouble({"box": {"lines": ["\u0627\u0644\u062c\u0647\u062f"]}}) and "pip")
+        self.assertIn("$...$" if new else "pip", gop.arabic_trouble({"panels": [{"title": "\u062c\u0647\u062f $V$"}]}))
+
     def test_what_a_newcomer_gets_wrong(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)

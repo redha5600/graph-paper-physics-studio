@@ -26,6 +26,7 @@ MATLAB_BLUE = "#0072BD"
 MATLAB_MARKER = "#A2142F"
 
 NICE_STEPS = (1.0, 2.0, 2.5, 5.0)
+SERIES = (("#0072BD", "o"), ("#D95319", "s"), ("#2E8B3D", "^"), ("#7E2F8E", "D"))      # several series on one sheet: the colour and the mark of each
 
 
 # ---------------------------------------------------------------------------
@@ -129,8 +130,12 @@ def _name_from_label(label: str) -> str:
     return re.sub(r"\s*\([^)]*\)\s*", " ", label or "").strip()
 
 
-def analyse_photo_peak(xs: Sequence[float], ys: Sequence[float], x_min: float = 0.0, xlabel: str = "L.L (volt)", ylabel: str = "C/R", **_kw) -> Dict[str, Any]:
-    """The nuclear laboratory's photopeak, as e67_data.analyse() has it to the letter. The unit and the names are the axes' own."""
+def analyse_photo_peak(xs: Sequence[float], ys: Sequence[float], x_min: float = 0.0, xlabel: str = "L.L (volt)", ylabel: str = "C/R",
+                       background: Optional[Sequence[float]] = None, **_kw) -> Dict[str, Any]:
+    """The nuclear laboratory's photopeak, as e67_data.analyse() has it to the letter. The unit and the names are the axes' own.
+    background: two x, one on each side of the peak; what lies under the straight line between them is taken away first."""
+    if background:
+        return _above_background(xs, ys, background, x_min, xlabel, ylabel)
     if len(xs) < 3 or len(xs) != len(ys):
         return {"ok": False, "type": "photo_peak", "why": "few", "error": "a photopeak needs at least 3 readings."}
 
@@ -227,6 +232,36 @@ def analyse_photo_peak(xs: Sequence[float], ys: Sequence[float], x_min: float = 
     }
 
 
+def _above_background(xs: Sequence[float], ys: Sequence[float], background: Sequence[float], x_min: float, xlabel: str, ylabel: str) -> Dict[str, Any]:
+    """The photopeak of the net counts: each reading less the height of a straight line, B, drawn from the reading nearest to the
+    first x to the one nearest to the second."""
+    a, b = sorted(min(range(len(xs)), key=lambda m: abs(xs[m] - v)) for v in background)
+    if b - a < 4:
+        return {"ok": False, "type": "photo_peak", "why": "background", "error": "the background needs one x on each side of the peak, with at least 3 readings between them."}
+    slope = (ys[b] - ys[a]) / (xs[b] - xs[a])
+    line = lambda x: ys[a] + slope * (x - xs[a])
+    net = [ys[m] - line(xs[m]) for m in range(a, b + 1)]
+    top = max(net)
+    if top <= 0:
+        return {"ok": False, "type": "photo_peak", "why": "background", "error": f"nothing rises above the background between x = {xs[a]:g} and {xs[b]:g}."}
+    digits = max(0, 3 - math.floor(math.log10(top)))                                              # four figures: 733.8, not 733.8333333
+    r = analyse_photo_peak(xs[a:b + 1], [round(v, digits) for v in net], x_min, xlabel, f"{_name_from_label(ylabel) or 'y'} − B")
+    if not r["ok"]:
+        return r
+    x_name, sign = _name_from_label(xlabel) or "x", "+" if slope >= 0 else "−"
+    r.update(k=r["k"] + a, i=r["i"] + a, j=r["j"] + a, background=[xs[a], ys[a], xs[b], ys[b]], slope=slope)
+    r["steps_text"] = f"Background: B = {ys[a]:.10g} {sign} {abs(slope):.4g} × ({x_name} − {xs[a]:.10g}), the line from ({xs[a]:.10g}, {ys[a]:.10g}) to ({xs[b]:.10g}, {ys[b]:.10g})\n" + r["steps_text"]
+    r["box_results"] = ["Background subtracted", *r["box_results"]]
+    return r
+
+
+def background_at(analysis: Dict[str, Any], x: float) -> float:
+    """How high the background line is at x; 0 when none was taken away."""
+    if not analysis.get("background"):
+        return 0.0
+    return analysis["background"][1] + analysis["slope"] * (x - analysis["background"][0])
+
+
 def peak_can_start(xs: Sequence[float], ys: Sequence[float]) -> Optional[float]:
     """The first x from which a photopeak can be measured, to suggest when the highest reading is not one (noise at the start)."""
     xs, ys = in_order(xs, ys)
@@ -298,9 +333,9 @@ ANALYSIS_REGISTRY: Dict[str, Tuple[str, Callable[..., Dict[str, Any]]]] = {
 }
 
 
-def run_analysis(kind: str, xs: Sequence[float], ys: Sequence[float], x_min: float = 0.0, xlabel: str = "L.L (volt)", ylabel: str = "C/R") -> Dict[str, Any]:
+def run_analysis(kind: str, xs: Sequence[float], ys: Sequence[float], x_min: float = 0.0, xlabel: str = "L.L (volt)", ylabel: str = "C/R", background: Optional[Sequence[float]] = None) -> Dict[str, Any]:
     _, fn = ANALYSIS_REGISTRY.get(kind, ANALYSIS_REGISTRY["none"])
-    return fn(xs, ys, x_min=x_min, xlabel=xlabel, ylabel=ylabel)
+    return fn(xs, ys, x_min=x_min, xlabel=xlabel, ylabel=ylabel, background=background)
 
 
 def in_order(xs: Sequence[float], ys: Sequence[float]) -> Tuple[List[float], List[float]]:
@@ -453,6 +488,9 @@ def default_figure_model(fig_num: int = 1) -> Dict[str, Any]:
         "ylabel": "C/R",
         "analysis_type": "photo_peak",
         "peak_x_min": 1.5,
+        "background": None,      # [x, x], one on each side of the photopeak: the line between them is subtracted
+        "series_name": "",       # the name of x, y when there are more
+        "more": [],              # other series on the same sheet: [{"x": [...], "y": [...], "name": "740 V"}, ...]
         "curve_mode": "matlab",  # matlab | pchip | smooth | straight | none
         "show_guides": True,
         "show_guide_labels": True,
@@ -520,7 +558,10 @@ def build_graph_spec(fig_cfg: Dict[str, Any], settings: Optional[Dict[str, Any]]
     x_min = float(fig_cfg.get("peak_x_min", 0.0))
     labels = {"xlabel": fig_cfg.get("xlabel", "L.L (volt)"), "ylabel": fig_cfg.get("ylabel", "C/R")}
     xs_up, ys_up = in_order(xs_all, ys_all)
-    analysis = run_analysis(analysis_kind, *((xs_up, ys_up) if analysis_kind == "photo_peak" else (xs_all, ys_all)), x_min=x_min, **labels)
+    analysis = run_analysis(analysis_kind, *((xs_up, ys_up) if analysis_kind == "photo_peak" else (xs_all, ys_all)), x_min=x_min, background=fig_cfg.get("background"), **labels)
+    more = [{"x": [float(v) for v in m["x"]], "y": [float(v) for v in m["y"]], "name": str(m.get("name", ""))} for m in fig_cfg.get("more") or []]
+    if len(more) >= len(SERIES):
+        raise ValueError(f"one sheet holds {len(SERIES)} series at most")
 
     # Curve generation
     curve_mode = fig_cfg.get("curve_mode", "matlab")
@@ -546,6 +587,11 @@ def build_graph_spec(fig_cfg: Dict[str, Any], settings: Optional[Dict[str, Any]]
         elif curve_mode == "none":
             line_style = "none"
 
+    for m, (colour, mark_) in zip(more, SERIES[1:]):
+        m.update(line_color=colour, marker=mark_, marker_color=colour, line=line_style)
+        if curve_mode in ("matlab", "pchip") and len(m["x"]) >= 2:
+            m["curve"] = curve_for_matlab(*in_order(m["x"], m["y"]))[0]
+
     # Apply zoom window if requested (magnified photo peak)
     xs_plot, ys_plot = xs_all, ys_all
     if zoom and len(zoom) == 2:
@@ -565,7 +611,7 @@ def build_graph_spec(fig_cfg: Dict[str, Any], settings: Optional[Dict[str, Any]]
 
     if fig_cfg.get("auto_scale", True):
         sc = auto_scale(
-            xs_plot, ys_plot,
+            [*xs_plot, *(v for m in more for v in m["x"])], [*ys_plot, *(v for m in more for v in m["y"])],
             landscape=land,
             grid_w_cm=int(s.get("grid_w_cm", 18)),
             grid_h_cm=int(s.get("grid_h_cm", 27)),
@@ -598,26 +644,30 @@ def build_graph_spec(fig_cfg: Dict[str, Any], settings: Optional[Dict[str, Any]]
         e1 = analysis["E1"]
         e2 = analysis["E2"]
         dec = analysis["dec"]
+        under = lambda x: background_at(analysis, x)                   # the guides stand on the background, when there is one
+        top = pp + under(emax)
         segments = [
-            [e1, half, e2, half, GREEN_GUIDE],
-            [e1, y0, e1, half, GREEN_GUIDE],
-            [e2, y0, e2, half, GREEN_GUIDE],
-            [emax, y0, emax, pp, RED_GUIDE],
+            [e1, half + under(e1), e2, half + under(e2), GREEN_GUIDE],
+            [e1, y0, e1, half + under(e1), GREEN_GUIDE],
+            [e2, y0, e2, half + under(e2), GREEN_GUIDE],
+            [emax, y0, emax, top, RED_GUIDE],
         ]
+        if analysis.get("background"):
+            segments.append(analysis["background"])
         if zoom:
-            segments.append([x0, pp, emax, pp, RED_GUIDE])
+            segments.append([x0, top, emax, top, RED_GUIDE])
             if show_labels:
                 texts = [
-                    [x0 + 0.4 * xstep, pp + 0.35 * ystep, f"P.P = {pp:g}", "left", RED_GUIDE],
-                    [e2 + 0.4 * xstep, half + 0.35 * ystep, f"P.P/2 = {half:g}", "left", GREEN_GUIDE],
+                    [x0 + 0.4 * xstep, top + 0.35 * ystep, f"P.P = {pp:g}", "left", RED_GUIDE],
+                    [e2 + 0.4 * xstep, half + under(e2) + 0.35 * ystep, f"P.P/2 = {half:g}", "left", GREEN_GUIDE],
                     [e1 - 0.16 * xstep, y0 + 1.0 * ystep, f"E1 = {e1:.{dec}f}", "right", GREEN_GUIDE],
                     [e2 + 0.16 * xstep, y0 + 1.0 * ystep, f"E2 = {e2:.{dec}f}", "left", GREEN_GUIDE],
                     [emax + 0.16 * xstep, y0 + 0.4 * ystep, f"E max = {emax:g}", "left", RED_GUIDE],
                 ]
         elif show_labels:
             texts = [
-                [emax - 0.3 * xstep, pp, f"P.P = {pp:g}", "right", RED_GUIDE],
-                [e2 + 0.4 * xstep, half, f"P.P/2 = {half:g}", "left", GREEN_GUIDE],
+                [emax - 0.3 * xstep - ((emax - e1) / 2 if analysis.get("background") else 0), top, f"P.P = {pp:g}", "right", RED_GUIDE],
+                [e2 + 0.4 * xstep, half + under(e2), f"P.P/2 = {half:g}", "left", GREEN_GUIDE],
                 [e1 - 0.15 * xstep, y0 + 0.35 * ystep, "E1", "right", GREEN_GUIDE],
                 [e2 + 0.15 * xstep, y0 + 0.35 * ystep, "E2", "left", GREEN_GUIDE],
                 [emax, y0 - 0.95 * ystep, "E max", "center", RED_GUIDE],
@@ -638,12 +688,16 @@ def build_graph_spec(fig_cfg: Dict[str, Any], settings: Optional[Dict[str, Any]]
             title_lines = [ln for ln in fig_cfg.get("title_lines", []) if ln is not None]
             box_lines = list(title_lines) + list(analysis.get("box_results", []))
             lh = float(fig_cfg.get("box_line_h", 0.42))
+        keys = []
+        if more:                                                       # which series is which
+            keys = [[len(box_lines) + n, colour, mark_] for n, (colour, mark_) in enumerate(SERIES[:len(more) + 1])]
+            box_lines += [str(fig_cfg.get("series_name", "")), *(m["name"] for m in more)]
 
         box_w = float(fig_cfg.get("box_w", 4.3))
         box_h = lh * len(box_lines) + 0.3
         if fig_cfg.get("box_auto_pos", True):
-            pts_uv = [(ox + (xv - x0) / xstep, oy + (yv - y0) / ystep) for xv, yv in zip(xs_plot, ys_plot)]
-            cur_uv = [(ox + (p[0] - x0) / xstep, oy + (p[1] - y0) / ystep) for p in curve_pts]
+            pts_uv = [(ox + (xv - x0) / xstep, oy + (yv - y0) / ystep) for xv, yv in zip([*xs_plot, *(v for m in more for v in m["x"])], [*ys_plot, *(v for m in more for v in m["y"])])]
+            cur_uv = [(ox + (p[0] - x0) / xstep, oy + (p[1] - y0) / ystep) for p in [*curve_pts, *(p for m in more for p in m.get("curve", []))]]
             bu, bv = auto_place_box(pts_uv, cur_uv, box_w, box_h, W, H, ox, oy)
         else:
             bu = float(fig_cfg.get("box_u", round(W - box_w - 0.1, 2)))
@@ -657,6 +711,8 @@ def build_graph_spec(fig_cfg: Dict[str, Any], settings: Optional[Dict[str, Any]]
             "size": 7.5,
             "line_h": lh,
         }
+        if keys:
+            box_spec["keys"] = keys
 
     # Bottom note line ("MATLAB curve.  x: 1 cm = ...; y: 1 cm = ...")
     if fig_cfg.get("note_auto", True):
@@ -693,6 +749,9 @@ def build_graph_spec(fig_cfg: Dict[str, Any], settings: Optional[Dict[str, Any]]
         "texts": texts,
         "note": note_text,
     }
+    if more:
+        spec["series"] = more
+        spec["marker_color"] = SERIES[0][0]
     if box_spec is not None:
         spec["box"] = box_spec
     if bell_meta is not None:
@@ -780,9 +839,12 @@ def rows_of(text: str) -> List[List[str]]:
     return [r for r in csv.reader(io.StringIO("\n".join(lines)), delimiter=mark or ",") if any(c.strip() for c in r)]
 
 
-def xy_of(rows: Sequence[Sequence[Any]], columns: Tuple[int, int] = (1, 2)) -> Dict[str, Any]:
-    """Two columns as readings (the first two, unless told), their headings, how many lines were not two numbers, and how many
-    columns of numbers the table has: what is left out is never left out in silence."""
+def xy_of(rows: Sequence[Sequence[Any]], columns: Optional[Tuple[int, int]] = None) -> Dict[str, Any]:
+    """Two columns as readings (the first two that are not empty from top to bottom, unless told), their headings, how many lines were
+    not two numbers, and how many columns of numbers the table has: what is left out is never left out in silence."""
+    if columns is None:
+        used = [k + 1 for k in range(max(map(len, rows), default=0)) if any(k < len(r) and str(r[k]).strip() for r in rows)]
+        columns = (*used, 1, 2)[:2] if len(used) >= 2 else (1, 2)
     a, b = columns[0] - 1, columns[1] - 1
     if min(a, b) < 0:
         raise ValueError("columns are counted from 1")
@@ -822,7 +884,7 @@ def parse_pasted_xy(raw_text: str) -> Dict[str, Any]:
     return xy_of(rows_of(raw_text))
 
 
-def load_xy(path: Path, columns: Tuple[int, int] = (1, 2)) -> Dict[str, Any]:
+def load_xy(path: Path, columns: Optional[Tuple[int, int]] = None) -> Dict[str, Any]:
     """The readings of a .csv, .tsv, .txt or .xlsx file (the Arabic code page too: older Excels save in it)."""
     path = Path(path)
     if path.suffix.lower() == ".xlsx":
