@@ -6,18 +6,23 @@
 1. **وضع الورق البياني الحقيقي (`graph_on_paper.py`):** يصنع ملف PDF بحجم A4 دقيق (`1 cm = 1 cm`) مع صفحة معايرة (`--calibrate`) لتصحيح انحراف الطابعة (`shift_x_mm`, `shift_y_mm`)، ودعم الشبكة الكاملة للورق الأبيض، وجداول القراءات داخل الرسم.
 2. **الوضع الرقمي للتقارير والنشر (`figure_mode.py`):** يصنع صوراً بدقة `300 dpi` (`PNG`) وملفات `PDF` متجهة و`results.json` بعرض عمود A4 (`168 × 70 mm`)، مع **قارئ Excel (`.xlsx`) بدون مكتبات إضافية**، ونمط نقطي (`points`)، و`LaTeX (STIX)`، ومطابقة خطية/أسية، وحساب `FWHM`، وإحصاء الفئات + كاوس، وجسر الذكاء الاصطناعي (`figure_ai_api.py`).
 
-## التشغيل السريع
-```powershell
-python -m pip install -r requirements.txt
-python graph_on_paper.py --calibrate
-python graph_on_paper.py "examples/Exp 06/Fig 4 - V = 730 V (photo peak).json" --preview
-python graph_on_paper.py examples/digital_demo_conductivity.json
-python -m unittest tests/test_studio.py -v
+## من قراءاتك إلى الورقة
+عمودان في ملف `.csv` أو Excel `.xlsx`، وعنواناهما في السطر الأول (`L.L (volt), C/R`):
 ```
+python -m pip install -r requirements.txt
+python graph_on_paper.py examples/spectrum_730V.csv --analysis photo_peak --peak-from 1.5
+```
+يختار مقياساً مدوّراً يملأ الورقة، ويرسم، ويطبع خطوات الحساب للتقرير (`E1` و`E2` و`FWHM` و`R`). وللخط المستقيم `--analysis linear_fit`، وللرسم بالعرض `--landscape`، ولورقة بيانية حقيقية في الطابعة `--real-paper`. والملف `<الاسم> - graph.json` بجانب الـ PDF فيه كل ما رُسم: عدّله وارسمه ثانية.
+
+صفحة المعايرة مرة لكل طابعة، ثم صحّح `settings.json` بما تقوله المسطرة:
+```
+python graph_on_paper.py --calibrate
+```
+ما الجديد: [CHANGELOG.md](CHANGELOG.md).
 
 ## قيود موضّحة بصراحة
 - وضع الورق يرسم سلسلة واحدة على محاور خطية فقط (استعمل الوضع الرقمي لتعدد السلاسل واللوحات والمحاور اللوغاريتمية).
-- اسم ملف المعايرة الافتراضي عربي (`معايرة.pdf`) ما لم تمرر `--out`.
+- القمة الضوئية تُقاس عند نصف ارتفاعها فوق الصفر، كما تطلب ورقة المختبر، بلا طرح للخلفية.
 - الطباعة المباشرة غير مضمّنة هنا (اطبع ملف PDF بمقياس **A4 · Actual Size 100%** من أي نظام).
 - نصوص `matplotlib` داخل الرسم يُفضّل أن تكون بالإنكليزية/LaTeX لعدم تضمين `arabic-reshaper` و`python-bidi`.
 

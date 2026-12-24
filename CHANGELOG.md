@@ -1,0 +1,33 @@
+# Changelog
+
+Versions follow [Semantic Versioning](https://semver.org). Before 1.0 the Python functions may still change between versions; the JSON specs of 0.1.0 keep working.
+
+## 0.2.0 (2026-12-24)
+
+### Added
+- **From a table to the sheet in one command:** `python graph_on_paper.py readings.csv` reads two columns (`.csv`, `.tsv`, `.txt`, `.xlsx`), chooses a round scale that fills the sheet, and writes the PDF and the spec to change it by. `--analysis photo_peak` or `linear_fit` works out the numbers, draws them, and prints the steps for the report. Also `--peak-from`, `--landscape`, `--real-paper`.
+- `--settings FILE`, for another paper or another printer.
+- `examples/spectrum_730V.csv`, a real NaI(Tl) spectrum to try it on.
+- Ten more tests; they run on Windows and Linux.
+
+### Fixed
+- **A number written `1,111` was read as 1.111**, a thousand times too small and without a warning. It is 1111 now; `1,11` and `0,111` are still decimal commas.
+- **A table saved as `0,1;2,5`** (semicolons between the columns, commas in the numbers) could not be read.
+- **The photopeak was always given in "volt"**, even on an axis in keV. The unit and the names now come from the axis titles.
+- **E1, E2 and FWHM were always rounded to 0.01.** A peak 0.0214 MeV wide was reported as 0.02. The decimals now follow the spacing of the readings.
+- **The least-squares line** was drawn from the first reading to the last as they were written, so a table that was not sorted got a short line. It now spans them all.
+- **A damaged `settings.json` was ignored in silence** and the graph printed in the wrong place. It is now an error.
+- Numbers on the axes: `2e-07` was printed as `0`, and `1234567` as `1.23457e+06`.
+- Readings from 300 to 330 were squeezed into the last 2 cm of the axis; the axis now begins near them.
+- `pip install .` failed.
+
+### Changed
+- The calibration page is `calibration.pdf`, and a preview is `<name> - preview.pdf` (the names were Arabic).
+- Messages of the analysis are in English.
+- The line under the grid says "Smooth curve", not "MATLAB curve": the curve is this program's own.
+- In Python, `parse_pasted_xy()` returns a dictionary (`x`, `y`, `xlabel`, `ylabel`, `left`), and `load_csv_xy()` became `load_xy()`, which also reads `.xlsx`.
+- matplotlib is loaded only when a report figure is drawn.
+
+## 0.1.0 (2026-12-19)
+
+- First version: graphs at true scale on A4 graph paper with a calibration page, report figures (panels, log axes, fits, photopeak FWHM, counting statistics), and a command line for scripts and AI assistants.

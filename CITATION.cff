@@ -7,8 +7,8 @@ authors:
     given-names: "Ridha Abbas Ibrahim"
     orcid: "https://orcid.org/0009-0002-3692-4670"
     affiliation: "Al-Nahrain University, Baghdad"
-version: "0.1.0"
-date-released: "2026-12-19"
+version: "0.2.0"
+date-released: "2026-12-24"
 license: MIT
 repository-code: "https://github.com/redha5600/graph-paper-physics-studio"
 keywords:

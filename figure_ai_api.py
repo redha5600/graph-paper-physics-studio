@@ -1,6 +1,6 @@
 """Headless AI CLI/JSON Bridge for Digital Report Figures (figure_ai_api.py).
 
-Any AI assistant (Antigravity, Claude, Gemini, ChatGPT) or script can inspect the exact
+Any AI assistant or script can inspect the exact
 schema or generate publication-grade PNG/PDF/results.json figures in one command:
 
     py -3 figure_ai_api.py --schema

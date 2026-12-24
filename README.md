@@ -1,10 +1,10 @@
 # Graph Paper & Digital Figure Physics Studio
 
-**English** · [العربية](README.ar.md) · [🤖 AI Agent Guide](AI_GUIDE.md) · [Citation](CITATION.cff)
+**English** · [العربية](README.ar.md) · [🤖 AI Agent Guide](AI_GUIDE.md) · [What is new](CHANGELOG.md) · [Citation](CITATION.cff)
 
 ![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue)
 ![Dependencies](https://img.shields.io/badge/Deps-matplotlib%20%2B%20numpy-informational)
-![Tests](https://img.shields.io/badge/Tests-4%2F4%20Passing-brightgreen)
+[![Tests](https://github.com/redha5600/graph-paper-physics-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/redha5600/graph-paper-physics-studio/actions/workflows/ci.yml)
 ![License](https://img.shields.io/badge/License-MIT-yellow)
 
 A lightweight Python toolkit built for **real undergraduate physics lab reports** with two complementary modes:
@@ -16,21 +16,33 @@ A lightweight Python toolkit built for **real undergraduate physics lab reports*
 |---|---|
 | ![A4 Graph Paper Example](docs/images/paper_a4_example.png) | ![Digital Figure Example](docs/images/digital_figure_example.png) |
 
-## Quick Start
-```powershell
+## From your readings to the sheet
+Two columns in a `.csv` or an Excel `.xlsx`, with their titles in the first line (`L.L (volt), C/R`):
+```
 python -m pip install -r requirements.txt
+python graph_on_paper.py examples/spectrum_730V.csv --analysis photo_peak --peak-from 1.5
+```
+It chooses a round scale that fills the sheet, draws the graph, and prints the steps for the report:
+```
+P.P / 2 = 772 / 2 = 386
+E1 = 1.9 + (386 − 178) / (772 − 178) × 0.1 = 1.94 volt
+E2 = 2.1 + (387 − 386) / (387 − 55) × 0.1 = 2.10 volt
+FWHM = ΔE = E2 − E1 = 2.10 − 1.94 = 0.16 volt
+```
+<p align="center"><img src="docs/images/from_csv.png" alt="The sheet: a gamma spectrum with its photopeak, half height and width marked" width="420"></p>
 
-# 1. Calibrate your printer once (print at A4, Actual Size / 100%, plain paper first)
+For a straight line: `--analysis linear_fit`. For x along the long side: `--landscape`. When the sheet in the printer is real graph paper: `--real-paper`. The file `<name> - graph.json` beside the PDF holds everything that was drawn: change it and draw it again.
+
+## Print it at true scale
+Print at **A4, Actual size (100 %)**. Once for each printer, print the calibration page and correct `settings.json` by what your ruler says:
+```
 python graph_on_paper.py --calibrate
+```
 
-# 2. Print a lab graph onto real graph paper (or add --preview to check with a faint grid)
-python graph_on_paper.py "examples/Exp 06/Fig 4 - V = 730 V (photo peak).json" --preview
-
-# 3. Render a digital report figure (spec with "mode": "figure")
+## Report figures
+```
 python graph_on_paper.py examples/digital_demo_conductivity.json
-
-# 4. Render directly from Excel (.xlsx) or CSV via the AI CLI bridge
-python figure_ai_api.py --input readings.xlsx --out out_plot --kind points --fit linear --width 168 --height 80 --xlabel "$10^3/T$" --ylabel "$\ln\sigma$"
+python figure_ai_api.py --input readings.xlsx --out out_plot --kind points --fit linear --xlabel "$10^3/T$" --ylabel "$\ln\sigma$"
 ```
 
 ## JSON Specification Summary
@@ -57,17 +69,17 @@ See [AI_GUIDE.md](AI_GUIDE.md) (or run `python figure_ai_api.py --schema`) for t
 
 ## Honest Limitations
 - **Paper mode** plots one series on linear axes (use Digital Mode for multi-series, multi-panel, log axes, fits, and histograms).
-- **Default calibration filename** is Arabic (`معايرة.pdf`) unless `--out <name.pdf>` is passed.
+- **The scale chosen for you** is 1, 2, 2.5 or 5 times a power of ten for each centimetre, as graph paper is read; some sheets are therefore only half full.
+- **The photopeak** is measured at half its height above zero, as the laboratory sheet asks; no background is subtracted.
 - **Direct OS printer automation** is excluded from this cross-platform repo; export the PDF and print at **A4 · Actual Size (100%) · Single-sided · Plain Paper**.
 - **Arabic text inside matplotlib plots** requires optional `arabic-reshaper` + `python-bidi` (not bundled); use English or LaTeX scientific notation inside rendered axes.
 
 ## Automated Tests
-```powershell
-set PYTHONUTF8=1
-python -m unittest tests/test_studio.py -v
+```
+python -m unittest discover tests -v
 ```
 
 ## Citation & Development Note
 - Author: **Ridha Abbas Ibrahim Al-Musawi**, fourth-year physics student, Al-Nahrain University (Baghdad) · ORCID [0009-0002-3692-4670](https://orcid.org/0009-0002-3692-4670)
 - Machine-readable metadata is provided in [CITATION.cff](CITATION.cff) so releases can be archived on **Zenodo** for a citable **DOI** linked to **ORCID**.
-- Built with the help of an AI assistant; tested against exact nuclear-lab photopeak benchmarks and pure-Python unit tests (`4/4`).
+- Built with the help of an AI assistant; tested against the photopeaks of two nuclear laboratory experiments, and against peaks and lines of known width and slope.
