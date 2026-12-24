@@ -91,6 +91,38 @@ class Sheet(unittest.TestCase):
             self.assertIn("fewer than two readings", r.stderr)
             self.assertNotIn("Traceback", r.stderr)
 
+    def test_what_a_newcomer_gets_wrong(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+
+            def write(name: str, text: str) -> Path:
+                (d / name).write_text(text, encoding="utf-8")
+                return d / name
+
+            three = write("three.csv", "No.,V (volt),I (mA)\n1,0.5,2\n2,1.0,4\n3,1.5,6\n")
+            r = run(three)
+            self.assertIn('3 columns of numbers, and only the first two were drawn: "V (volt)" against "No."', r.stdout)
+            r = run(three, "--columns", "2,3", "--analysis", "linear_fit")
+            self.assertNotIn("WARNING", r.stdout)
+            self.assertIn("= 4 ", r.stdout)                                           # I = 4 V
+            spec = json.loads((d / "three - graph.json").read_text(encoding="utf-8"))
+            self.assertEqual((spec["x"], spec["y"], spec["xlabel"], spec["ylabel"]), ([0.5, 1, 1.5], [2, 4, 6], "V (volt)", "I (mA)"))
+
+            peak = d / "s.csv"
+            peak.write_bytes((ROOT / "examples" / "spectrum_730V.csv").read_bytes())
+            said = run(peak, "--analysis", "photo_peak").stdout                         # the noise at 0.1 volt is the highest reading
+            start = re.search(r"--peak-from ([\d.]+)", said)
+            self.assertIsNotNone(start, said)
+            self.assertIn("0.16 volt", run(peak, "--analysis", "photo_peak", "--peak-from", start.group(1)).stdout)
+
+            for args in ([write("a.docx", "PK")], [write("a.xls", "x")], [write("a.xlsx", "x")], [d / "none.csv"], [write("half.json", '{"x": [1], "y": [2]}')],
+                         [write("bad.json", '{"x": [1,')], [write("list.json", "[1, 2]")], [write("fig.json", '{"mode": "figure"}')], [three, "--columns", "2,9"],
+                         [three, "--columns", "two"], [peak, "--analysis", "photo_peak", "--peak-from", "50"], [three, "--settings", d / "bad.json"]):
+                r = run(*args)
+                self.assertNotEqual(r.returncode, 0, args)
+                self.assertNotIn("Traceback", r.stderr, args)
+                self.assertRegex(r.stderr.strip().splitlines()[-1], r"(?i)error: \S", args)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -6,6 +6,7 @@ Usage (from this folder):
       --analysis photo_peak | linear_fit           the photopeak (E max, E1, E2, FWHM, R) or the least-squares line, worked out,
                                                    drawn on the sheet, and its steps printed for the report
       --peak-from X                                look for the photopeak above this x (past the noise and the Compton edge)
+      --columns 2,3                                which two columns are x and y, when they are not the first two
       --landscape                                  x along the long side of the sheet
       --real-paper                                 no grid is printed: the sheet in the printer is real graph paper
   py graph_on_paper.py --calibrate              -> calibration.pdf  (print it once on plain paper, then on graph paper)
@@ -17,7 +18,7 @@ settings.json  (measured on YOUR graph paper, in mm):
   grid_w_cm / grid_h_cm      : grid size in cm (18 x 27 is common; measure yours)
   shift_x_mm / shift_y_mm    : printer correction found with the calibration page (+x = move print right, +y = move down)
 
-spec.json (same meaning as course-builder copysheet.plot):
+spec.json:
   x, y            : data lists
   xlabel, ylabel  : axis titles (e.g. "V (volt)", "Counts")
   x0, xstep       : x value at the origin, x units per 1 cm
@@ -39,7 +40,7 @@ spec.json (same meaning as course-builder copysheet.plot):
 From Python: build_figure(), plot(), plot_multi_pdf(), render_png_bytes(), load_settings(), save_settings().
 """
 import io
-import json, sys, os, argparse, time
+import json, sys, os, argparse, time, zipfile
 from pathlib import Path
 import matplotlib
 matplotlib.use('Agg')
@@ -309,29 +310,75 @@ def plot_multi_pdf(specs, out, preview=False, settings=None):
 TABLES = ('.csv', '.tsv', '.txt', '.xlsx')
 
 
-def from_table(path, analysis='none', peak_from=0.0, landscape=False, real_paper=False, settings=None):
-    """The graph of a table of readings, with a scale that fills the sheet: (spec, what was worked out, lines left out)."""
+NEEDED = ('x', 'y', 'x0', 'xstep', 'y0', 'ystep')
+
+
+def from_table(path, analysis='none', peak_from=0.0, landscape=False, real_paper=False, settings=None, columns=None):
+    """The graph of a table of readings, with a scale that fills the sheet: (spec, what was worked out, what to be warned of)."""
     if HERE not in sys.path:
         sys.path.insert(0, HERE)
     import graph_paper_core as core
-    t = core.load_xy(path)
+    name, warn = Path(path).name, []
+    t = core.load_xy(path, columns or (1, 2))
     if len(t['x']) < 2:
-        raise ValueError(f'{Path(path).name}: fewer than two readings (two columns of numbers, x then y)')
+        raise ValueError(f'{name}: fewer than two readings in columns %d and %d (they must be numbers, x then y)' % (columns or (1, 2)))
+    if analysis == 'photo_peak' and peak_from > max(t['x']):
+        raise ValueError(f'{name}: no reading above --peak-from {peak_from:g}; the largest x is {max(t["x"]):g}')
+    if t['columns'] > 2 and columns is None:
+        warn.append(f"the table has {t['columns']} columns of numbers, and only the first two were drawn: \"{t['ylabel'] or 'column 2'}\" against "
+                    f"\"{t['xlabel'] or 'column 1'}\". For others: --columns 2,3")
+    if t['left']:
+        warn.append(f"{t['left']} line(s) of the table are not two numbers and were left out")
     fig = {**core.default_figure_model(1), 'x': t['x'], 'y': t['y'], 'xlabel': t['xlabel'] or 'x', 'ylabel': t['ylabel'] or 'y',
            'analysis_type': analysis, 'peak_x_min': peak_from, 'curve_mode': 'matlab' if analysis == 'photo_peak' else 'straight',
            'landscape': landscape, 'grid_mode': 'paper' if real_paper else 'print', 'title_lines': ['Fig. (1)', Path(path).stem],
            'box_mode': 'auto' if analysis != 'none' else 'hidden'}
     spec, result = core.build_graph_spec(fig, settings or load_settings())
-    return spec, result, t['left']
+    if analysis != 'none' and not result['ok']:
+        start = core.peak_can_start(t['x'], t['y']) if result.get('why') == 'half' else None
+        warn.append(result['error'] if start is None else 'the highest reading is not a photopeak: it does not fall to half on both sides. '
+                    f'If the peak is further along, say from where: --peak-from {start:g}')
+    return spec, result, warn
+
+
+def two_columns(text):
+    try:
+        x, y = (int(v) for v in text.split(','))
+        assert x > 0 and y > 0 and x != y
+        return x, y
+    except (ValueError, AssertionError):
+        raise argparse.ArgumentTypeError('two different column numbers, x then y, such as 2,3')
+
+
+def read_spec(path):
+    """The graph in a .json file. A problem in it is said in words."""
+    name = Path(path).name
+    try:
+        return json.loads(Path(path).read_text(encoding='utf-8-sig'))
+    except ValueError as e:                                # broken JSON, or bytes that are not text at all
+        raise ValueError(f'{name} is not a graph spec: {e}') from None
 
 
 def main():
+    """Run, and say what went wrong in one line instead of a page of Python."""
+    try:
+        run()
+    except PermissionError as e:
+        sys.exit(f'ERROR: {e.filename} is open in another program: close it and try again')
+    except FileNotFoundError as e:
+        sys.exit(f'ERROR: there is no file {e.filename}')
+    except (OSError, ValueError, zipfile.BadZipFile) as e:
+        sys.exit(f'ERROR: {e}')
+
+
+def run():
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8')          # the steps have \u03c3 and \u2212 in them, which an old console cannot print
     ap = argparse.ArgumentParser(description='Lab graphs at true scale on A4 graph paper: 1 cm in the file is 1 cm on the sheet.')
     ap.add_argument('spec', nargs='?', help='a table of readings (.csv .tsv .txt .xlsx) or a graph spec (.json)')
     ap.add_argument('--analysis', default='none', choices=['none', 'photo_peak', 'linear_fit'], help='for a table: what to work out and draw')
     ap.add_argument('--peak-from', type=float, default=0.0, help='for a table: look for the photopeak above this x')
+    ap.add_argument('--columns', type=two_columns, default=None, metavar='X,Y', help='for a table: which columns are x and y, such as 2,3 (default 1,2)')
     ap.add_argument('--landscape', action='store_true', help='for a table: x along the long side of the sheet')
     ap.add_argument('--real-paper', action='store_true', help='for a table: print no grid, the sheet has one')
     ap.add_argument('--calibrate', action='store_true', help='the page that finds how far your printer is off')
@@ -342,7 +389,7 @@ def main():
     a = ap.parse_args()
     cfg_settings = load_settings(a.settings) if a.settings else None
     if a.multi_pdf:
-        specs = json.loads(Path(a.multi_pdf).read_text(encoding='utf-8-sig'))
+        specs = read_spec(a.multi_pdf)
         out_p = a.out or str(Path(a.multi_pdf).with_suffix('.pdf'))
         out, all_bad = plot_multi_pdf(specs, out_p, preview=a.preview, settings=cfg_settings)
         print(out)
@@ -355,22 +402,23 @@ def main():
         return
     base = os.path.splitext(a.spec)[0]
     if a.spec.lower().endswith(TABLES):
-        try:
-            spec, result, left = from_table(a.spec, a.analysis, a.peak_from, a.landscape, a.real_paper, cfg_settings)
-        except (OSError, ValueError) as e:
-            sys.exit(f'ERROR: {e}')
+        spec, result, warn = from_table(a.spec, a.analysis, a.peak_from, a.landscape, a.real_paper, cfg_settings, a.columns)
         out, bad = plot(spec, a.out or (base + (' - preview.pdf' if a.preview else '.pdf')), a.preview, settings=cfg_settings)
         recipe = f'{os.path.splitext(out)[0]} - graph.json'
         Path(recipe).write_text(json.dumps(spec, ensure_ascii=False, indent=1), encoding='utf-8')
         print(out, recipe, spec['note'], sep='\n')
-        if a.analysis != 'none':
-            print(result['steps_text'] if result['ok'] else f"WARNING: {result['error']}")
-        if left:
-            print(f'WARNING: {left} line(s) of the table are not two numbers and were left out')
+        if a.analysis != 'none' and result['ok']:
+            print(result['steps_text'])
+        for w in warn:
+            print('WARNING:', w)
         if bad:
             print('WARNING: points outside the grid:', bad)
         return
-    spec = json.loads(Path(a.spec).read_text(encoding='utf-8-sig'))
+    if not a.spec.lower().endswith('.json'):
+        raise ValueError(f'{Path(a.spec).name}: a table (.csv, .tsv, .txt, .xlsx) or a graph spec (.json) is needed. From Excel or WPS: Save As, then .xlsx or CSV')
+    spec = read_spec(a.spec)
+    if not isinstance(spec, dict) or not (spec.get('panels') if spec.get('mode') == 'figure' else all(k in spec for k in NEEDED)):
+        raise ValueError(f'{Path(a.spec).name} is not a whole graph spec: it needs {", ".join(NEEDED)}, or "mode": "figure" with "panels"')
     if spec.get('mode') == 'figure':            # the digital-figure mode (figure_mode.py); paper specs are unchanged
         if HERE not in sys.path:
             sys.path.insert(0, HERE)

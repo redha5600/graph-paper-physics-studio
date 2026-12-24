@@ -227,6 +227,12 @@ def analyse_photo_peak(xs: Sequence[float], ys: Sequence[float], x_min: float = 
     }
 
 
+def peak_can_start(xs: Sequence[float], ys: Sequence[float]) -> Optional[float]:
+    """The first x from which a photopeak can be measured, to suggest when the highest reading is not one (noise at the start)."""
+    xs, ys = in_order(xs, ys)
+    return next((x for x in xs if analyse_photo_peak(xs, ys, x_min=x)["ok"]), None)
+
+
 def analyse_linear_fit(xs: Sequence[float], ys: Sequence[float], **_kw) -> Dict[str, Any]:
     """Ordinary least-squares straight-line fit: y = m·x + b with R² and standard errors."""
     n = len(xs)
@@ -774,24 +780,41 @@ def rows_of(text: str) -> List[List[str]]:
     return [r for r in csv.reader(io.StringIO("\n".join(lines)), delimiter=mark or ",") if any(c.strip() for c in r)]
 
 
-def xy_of(rows: Sequence[Sequence[Any]]) -> Dict[str, Any]:
-    """The first two columns as readings, their headings, and how many lines were not two numbers (never dropped in silence)."""
+def xy_of(rows: Sequence[Sequence[Any]], columns: Tuple[int, int] = (1, 2)) -> Dict[str, Any]:
+    """Two columns as readings (the first two, unless told), their headings, how many lines were not two numbers, and how many
+    columns of numbers the table has: what is left out is never left out in silence."""
+    a, b = columns[0] - 1, columns[1] - 1
+    if min(a, b) < 0:
+        raise ValueError("columns are counted from 1")
     xs: List[float] = []
     ys: List[float] = []
     head, left = None, 0
     for i, r in enumerate(rows):
         cells = [str(c).strip() for c in r]
         try:
-            x, y = number(cells[0]), number(cells[1])
+            x, y = number(cells[a]), number(cells[b])
         except (ValueError, IndexError):
-            if not xs and head is None and len(cells) >= 2 and cells[0] and cells[1]:
-                head = (cells[0], cells[1])
+            if not xs and head is None and len(cells) > max(a, b) and cells[a] and cells[b]:
+                head = (cells[a], cells[b])
             elif any(cells):
                 left += 1
             continue
         xs.append(x)
         ys.append(y)
-    return {"x": xs, "y": ys, "xlabel": head[0] if head else "", "ylabel": head[1] if head else "", "left": left}
+    return {"x": xs, "y": ys, "xlabel": head[0] if head else "", "ylabel": head[1] if head else "", "left": left, "columns": number_columns(rows)}
+
+
+def number_columns(rows: Sequence[Sequence[Any]]) -> int:
+    """How many columns hold at least two numbers."""
+    count: Dict[int, int] = {}
+    for r in rows:
+        for i, c in enumerate(r):
+            try:
+                number(c)
+            except ValueError:
+                continue
+            count[i] = count.get(i, 0) + 1
+    return sum(n >= 2 for n in count.values())
 
 
 def parse_pasted_xy(raw_text: str) -> Dict[str, Any]:
@@ -799,20 +822,20 @@ def parse_pasted_xy(raw_text: str) -> Dict[str, Any]:
     return xy_of(rows_of(raw_text))
 
 
-def load_xy(path: Path) -> Dict[str, Any]:
+def load_xy(path: Path, columns: Tuple[int, int] = (1, 2)) -> Dict[str, Any]:
     """The readings of a .csv, .tsv, .txt or .xlsx file (the Arabic code page too: older Excels save in it)."""
     path = Path(path)
     if path.suffix.lower() == ".xlsx":
         spec = importlib.util.spec_from_file_location("graph_figure_mode", TOOL_DIR / "figure_mode.py")
         fm = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(fm)
-        return xy_of(fm.read_xlsx_rows(path))
+        return xy_of(fm.read_xlsx_rows(path), columns)
     raw = path.read_bytes()
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         text = raw.decode("cp1256", errors="replace")
-    return xy_of(rows_of(text))
+    return xy_of(rows_of(text), columns)
 
 
 def fig_model_from_legacy_json(spec_path: Path, fig_num: int = 1) -> Dict[str, Any]:
