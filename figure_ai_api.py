@@ -146,17 +146,19 @@ def main() -> int:
 
     import figure_mode as fm
 
+    left_out = 0
     try:
         if args.stdin:
             spec = json.loads(sys.stdin.read())
             base = args.out or str(TOOL_DIR / "ai_figure_out")
         elif args.spec:
             sp = Path(args.spec)
-            spec = json.loads(sp.read_text(encoding="utf-8"))
+            spec = json.loads(sp.read_text(encoding="utf-8-sig"))
             base = args.out or str(sp.with_suffix(""))
         elif args.input:
             ip = Path(args.input)
             rows = fm.read_table_rows(ip)
+            left_out = sum(sum(fm._try_float(c) is not None for c in r) < 2 for r in rows[1:])          # the first line may be the titles
             spec = fm.rows_to_figure_spec(
                 rows,
                 xlabel=args.xlabel,
@@ -182,7 +184,10 @@ def main() -> int:
         if spec.get("mode") != "figure":
             spec["mode"] = "figure"
         files, res = fm.figure(spec, base)
-        print(json.dumps({"ok": True, "files": files, "results": res}, ensure_ascii=False, default=float))
+        said = {"ok": True, "files": files, "results": res}
+        if left_out:
+            said["warning"] = f"{left_out} line(s) of the table are not numbers and were left out"
+        print(json.dumps(said, ensure_ascii=False, default=float))
         return 0
     except Exception as exc:
         print(json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, ensure_ascii=False))

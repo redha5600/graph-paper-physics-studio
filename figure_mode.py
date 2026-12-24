@@ -1,16 +1,61 @@
-"""figure_mode.py: digital report & publication figure engine for Graph Paper Studio.
+"""figure_mode.py: figures for reports, the second mode of graph_on_paper.py.
 
-Supports:
-  - 1 to 3 side-by-side panels, multiple series, scatter ("points"), line+points, line, bars, sticks
-  - Custom markers (o, s, ^, D, +, x, *, v), hollow/solid fill, size, line width, palettes, grid, DPI
-  - Exact column dimensions (default 168 x 70 mm = A4 text width with 21 mm margins)
-  - Full Matplotlib STIX LaTeX mathtext labels (with safe syntax guard)
-  - Zero-dependency Excel (.xlsx via stdlib ZIP/XML), CSV, TSV, and clipboard paste import
-  - Least-squares fits (linear & A*exp(B/x)), photopeak FWHM, grouped interval statistics + Gaussian
-  - In-memory PNG preview bytes (render_png_bytes) for instant live UI updates
+graph_on_paper.py prints ONE series on A4 graph paper. This mode draws report and publication figures in a MATLAB-like
+style, at the size of a report column (default 168 mm wide = the text width of an A4 page with
+21 mm margins): one to three panels side by side, several series, log axes, least-squares fits, photopeak FWHM, grouped
+(interval) statistics with a Gaussian, shaded bands, guide lines, labels and a second x axis.
 
-CLI usage (dispatched automatically by graph_on_paper.py when spec["mode"] == "figure"):
-    py graph_on_paper.py figure.json   -> figure.png + figure.pdf + "figure - results.json"
+Run it like the paper mode (graph_on_paper.py sends a spec with "mode": "figure" here):
+    py graph_on_paper.py figure.json        -> figure.png (300 dpi) + figure.pdf (vector) + "figure - results.json"
+or from Python:
+    import figure_mode as G
+    G.figure(spec, 'out/name')              # spec = the same dictionary as the JSON
+
+A spec:
+{
+ "mode": "figure",
+ "width_mm": 168, "height_mm": 70,          size of the whole figure
+ "widths": [1.35, 1],                       relative panel widths (optional)
+ "formats": ["png", "pdf"], "dpi": 300,
+ "palette": "matlab" | "vibrant" | "classic" | "mono",      the order of the colours (default matlab)
+ "panels": [ PANEL, PANEL ]
+}
+PANEL (every key optional except what you draw):
+ "label": "(a)"            letter in the top-left corner;  "title": words above the panel
+ "xlabel", "ylabel"        axis titles (mathtext allowed: "$\\bar{x}$")
+ "xlim", "ylim"            [min, max];  "xlog", "ylog": true for log axes;  "xticks", "yticks": [values]
+ "legend": "upper right"   legend place (false = none);  "legend_size": 8
+ "series": [ {"x": [...], "y": [...], "kind": "line+points" | "line" | "points" | "bars" | "sticks",
+              "color": 0..6 (MATLAB order) or "#hex", "open": true (white-filled markers), "marker": "o",
+              "dash": "--", "width": 1.3, "size": 4.2, "label": "text",
+              "bar_width": w, "tops": ["text above each stick", ...],
+              "peak": {"from": 1.5, "bar": true}   photopeak: P.P = highest y with x >= from; E1, E2 at P.P/2
+                                                   (linear interpolation); the label may use {PP} {Emax} {E1} {E2} {FWHM} {R}
+            } ]
+ "hist": [ {"values": [...], "k": 5, "draw": "bars" | "points" | "wn", "frac": false, "color": 0, "label": "...",
+            "gaussian": {"color": 1, "label": "..."},     Gaussian with the same mean and sigma, in counts
+            "mean_line": "text"} ]                      lab rule: k equal intervals from the smallest value, width rounded
+                                                         up so the largest value is inside; labels may use
+                                                         {mean} {sigma} {sq} {fsd} {sem} {n} {w} {F}
+ "gaussian": [ {"values": [...], "color": 0, "label": "..."} ]        the density W_n of grouped values, as one curve
+ "fits": [ {"x": [...], "y": [...], "use": [true, ...], "kind": "linear" | "exp_inv",
+            "range": [x1, x2], "color": 1, "dash": "-", "label": "fit: slope = {slope:.0f}"} ]
+            linear:  y = slope x + intercept (least squares);  results slope, intercept, r2, slope_se
+            exp_inv: y = A exp(B/x) fitted as ln y = ln A + B/x;  results A, B, B_se, r2
+ "spans": [ {"x1": a, "x2": b, "color": 4, "alpha": 0.1, "text": "plateau", "ty": y} ]
+ "vlines": [ {"x": v, "text": "V1 = 340 V", "ty": y, "color": "#555555", "dash": "--"} ]
+ "hlines": [ {"y": v, "color": "#555555", "dash": "-", "width": 0.7} ]
+ "texts": [ {"x": .., "y": .., "text": "..", "axes": false, "ha": "left", "va": "bottom", "size": 8.5,
+             "color": "#555", "italic": false, "bold": false, "rot": 0} ]           axes = true: x, y from 0 to 1
+ "annotate": [ {"xy": [x, y], "text": "row 15", "offset": [6, -3], "color": 1, "size": 7.6} ]
+ "arrows": [ {"from": [x, y], "to": [x, y], "both": true} ]
+ "top_axis": {"c": 1239.84, "label": "Photon energy (eV)", "ticks": [2.0, 2.4]}   a second x axis showing c / x
+Every computed number (peaks, fits, histograms) is written to "<name> - results.json", so the figure and its numbers come
+from the same run.
+
+Also here: palettes, tables read from .xlsx / .csv / .tsv or pasted (read_table_rows, parse_clipboard_table), a spec made from a
+table (rows_to_figure_spec), the picture in memory (render_png_bytes) and the results as words (format_figure_results).
+matplotlib is loaded only when something is drawn.
 """
 from __future__ import annotations
 
@@ -25,10 +70,12 @@ import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-import numpy as np
+def _load_mpl():
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import numpy as np
+    return plt, np
 
 PALETTES: Dict[str, List[str]] = {
     "matlab": ["#0072BD", "#D95319", "#EDB120", "#7E2F8E", "#77AC30", "#4DBEEE", "#A2142F"],
@@ -167,12 +214,12 @@ def read_table_rows(path: str | Path, sheet_index: int = 0) -> List[List[str]]:
     ext = p.suffix.lower()
     if ext == ".xlsx":
         return read_xlsx_rows(p, sheet_index=sheet_index)
-    raw = p.read_text(encoding="utf-8-sig")
-    if ext == ".tsv":
-        return [r for r in csv.reader(io.StringIO(raw), delimiter="\t") if any(x.strip() for x in r)]
-    sample = raw[:2048]
-    delim = "\t" if sample.count("\t") > sample.count(",") else (";" if sample.count(";") > sample.count(",") else ",")
-    return [r for r in csv.reader(io.StringIO(raw), delimiter=delim) if any(x.strip() for x in r)]
+    raw = p.read_bytes()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("cp1256", errors="replace")                  # older Excels save in the code page of the system
+    return parse_clipboard_table(text)
 
 
 def parse_clipboard_table(text: str) -> List[List[str]]:
@@ -180,7 +227,7 @@ def parse_clipboard_table(text: str) -> List[List[str]]:
     lines = [ln for ln in (text or "").splitlines() if ln.strip()]
     if not lines:
         return []
-    delim = "\t" if "\t" in lines[0] else (";" if lines[0].count(";") > lines[0].count(",") else ",")
+    delim = next((d for d in ("\t", ";") if d in lines[0]), ",")        # «0,1;2,5»: a semicolon parts them, the commas are decimal points
     return [r for r in csv.reader(io.StringIO("\n".join(lines)), delimiter=delim) if any(x.strip() for x in r)]
 
 
@@ -268,14 +315,22 @@ def peak_fwhm(x: List[float], y: List[float], lo: float) -> Dict[str, Any]:
     )
 
 
+_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩٫−", "0123456789.-")
+
+
 def _try_float(v: Any) -> Optional[float]:
     if v is None:
         return None
-    s = str(v).strip().replace(",", ".") if (isinstance(v, str) and re.fullmatch(r"-?\d+,\d+", v.strip())) else str(v).strip()
+    s = str(v).strip().translate(_DIGITS)
+    if re.fullmatch(r"-?[1-9]\d{0,2}(,\d{3})+(\.\d+)?", s):             # 1,111 is a thousand and more; 0,111 and 1,11 are not
+        s = s.replace(",", "")
+    elif re.fullmatch(r"-?\d+,\d+", s):
+        s = s.replace(",", ".")
     try:
-        return float(s)
-    except (TypeError, ValueError):
+        f = float(s)
+    except ValueError:
         return None
+    return f if math.isfinite(f) else None
 
 
 def rows_to_figure_spec(
@@ -413,26 +468,26 @@ def format_figure_results(res: List[Dict[str, Any]], lang: str = "ar") -> str:
                 out.append(
                     f"• Linear fit: slope = {f['slope']:.6g}, intercept = {f['intercept']:.6g}, R² = {f['r2']:.4f}"
                     if en
-                    else f"• خط المطابقة: الميل = {f['slope']:.6g}، المقطع = {f['intercept']:.6g}، R² = {f['r2']:.4f}"
+                    else f"• خط المطابقة: الميل = \u2066{f['slope']:.6g}\u2069، المقطع = \u2066{f['intercept']:.6g}\u2069، \u2066R² = {f['r2']:.4f}\u2069"
                 )
             else:
                 out.append(
                     f"• Exp fit: B = {f['B']:.6g}, A = {f['A']:.6g}, R² = {f['r2']:.4f}"
                     if en
-                    else f"• مطابقة أسية: B = {f['B']:.6g}، A = {f['A']:.6g}، R² = {f['r2']:.4f}"
+                    else f"• مطابقة أسية: \u2066B = {f['B']:.6g}\u2069، \u2066A = {f['A']:.6g}\u2069، \u2066R² = {f['r2']:.4f}\u2069"
                 )
         for k in p.get("peaks", []):
             nm = k.get("label", "").split(":")[0]
             out.append(
                 f"• Peak ({nm}): P.P = {k['PP']:g}, E max = {k['Emax']:g}, FWHM = {k['FWHM']:.3f}, R = {k['R']:.1f} %"
                 if en
-                else f"• القمة ({nm}): P.P = {k['PP']:g}، E max = {k['Emax']:g}، FWHM = {k['FWHM']:.3f}، R = {k['R']:.1f} %"
+                else f"• القمة ({nm}): \u2066P.P = {k['PP']:g}\u2069، \u2066E max = {k['Emax']:g}\u2069، \u2066FWHM = {k['FWHM']:.3f}\u2069، \u2066R = {k['R']:.1f} %\u2069"
             )
         for h in p.get("hists", []):
             out.append(
                 f"• Distribution: x̄ = {h['mean']:.1f}, σ = {h['sigma']:.2f}, FSD = {h['fsd']:.2f} %"
                 if en
-                else f"• التوزيع: x̄ = {h['mean']:.1f}، σ = {h['sigma']:.2f}، FSD = {h['fsd']:.2f} %"
+                else f"• التوزيع: \u2066x̄ = {h['mean']:.1f}\u2069، \u2066σ = {h['sigma']:.2f}\u2069، \u2066FSD = {h['fsd']:.2f} %\u2069"
             )
     return "\n".join(out)
 
@@ -461,7 +516,7 @@ def _series(ax, s: Dict[str, Any], P: Dict[str, Any], res: Dict[str, Any]) -> No
         for xi, yi, t in zip(x, y, s.get("tops", [])):
             ax.text(xi, yi + s.get("top_gap", 3), sanitize_mathtext(str(t)), ha="center", va="bottom", fontsize=s.get("top_size", 8))
     elif kind == "points":
-        ax.plot(x, y, linestyle="None", marker=mk, color=c, mfc=mfc, mec=c, mew=max(0.9, lw * 0.8), ms=ms, label=lab)
+        ax.plot(x, y, linestyle="None", marker=mk, color=c, mfc=mfc, mec=c, mew=max(0.9, lw * 0.8) if "width" in s else 1.0, ms=ms, label=lab)
     else:
         ls = s.get("dash", "-")
         mm = "" if kind == "line" else mk
@@ -486,6 +541,7 @@ def _hist(ax, h: Dict[str, Any], res: Dict[str, Any]) -> None:
         ax.plot(st["X"], st["Wn"], "o-", color=c, mfc="white", label=lab)
     g = h.get("gaussian")
     if g and st["sigma"] > 0:
+        _, np = _load_mpl()
         xs = np.linspace(st["mean"] - 4 * st["sigma"], st["mean"] + 4 * st["sigma"], 401)
         ys = np.exp(-((xs - st["mean"]) ** 2) / (2 * st["sigma"] ** 2)) / (st["sigma"] * math.sqrt(2 * math.pi)) * st["n"] * st["w"]
         ax.plot(xs, ys, color=col(g.get("color"), 1), label=sanitize_mathtext(fill(g.get("label"), st)))
@@ -500,6 +556,7 @@ def _gaussian(ax, g: Dict[str, Any], res: Dict[str, Any]) -> None:
     res.setdefault("gaussians", []).append({k: v for k, v in st.items() if k in ("mean", "sigma", "fsd", "n", "w")})
     if st["sigma"] <= 0:
         return
+    _, np = _load_mpl()
     xs = np.linspace(st["mean"] - 4 * st["sigma"], st["mean"] + 4 * st["sigma"], 401)
     ys = np.exp(-((xs - st["mean"]) ** 2) / (2 * st["sigma"] ** 2)) / (st["sigma"] * math.sqrt(2 * math.pi))
     ax.plot(xs, ys, color=col(g.get("color"), 0), label=sanitize_mathtext(fill(g.get("label"), st)))
@@ -514,6 +571,7 @@ def _fit(ax, f: Dict[str, Any], res: Dict[str, Any]) -> None:
     r = linear_fit(xs, ys) if kind == "linear" else exp_inv_fit(xs, ys)
     res.setdefault("fits", []).append(dict(kind=kind, **r))
     x1, x2 = f.get("range", [min(xs), max(xs)])
+    _, np = _load_mpl()
     t = np.linspace(x1, x2, 200)
     yy = r["slope"] * t + r["intercept"] if kind == "linear" else r["A"] * np.exp(r["B"] / t)
     ax.plot(t, yy, color=col(f.get("color"), 1), ls=f.get("dash", "-"), lw=f.get("width", 1.1), label=sanitize_mathtext(fill(f.get("label"), r)))
@@ -571,6 +629,7 @@ def _panel(ax, P: Dict[str, Any]) -> Dict[str, Any]:
     for a in P.get("arrows", []):
         ax.annotate("", xy=tuple(a["to"]), xytext=tuple(a["from"]), arrowprops=dict(arrowstyle="<->" if a.get("both", True) else "->", lw=0.8))
     if P.get("top_axis"):
+        _, np = _load_mpl()
         T = P["top_axis"]
         c = T["c"]
         sec = ax.secondary_xaxis("top", functions=(lambda x: c / np.maximum(x, 1e-9), lambda e: c / np.maximum(e, 1e-9)))
@@ -597,6 +656,7 @@ def _panel(ax, P: Dict[str, Any]) -> Dict[str, Any]:
 
 def _build_mpl_figure(spec: Dict[str, Any]):
     global _ACTIVE_PALETTE
+    plt, np = _load_mpl()
     pal_name = str(spec.get("palette", "matlab")).lower()
     _ACTIVE_PALETTE = PALETTES.get(pal_name, MATLAB)
     P = spec["panels"]
@@ -605,12 +665,13 @@ def _build_mpl_figure(spec: Dict[str, Any]):
     fig, axs = plt.subplots(1, len(P), figsize=(W, H), gridspec_kw=dict(width_ratios=spec.get("widths", [1] * len(P))))
     axs = np.atleast_1d(axs)
     results = [_panel(ax, p) for ax, p in zip(axs, P)]
-    fig.tight_layout(pad=0.45, w_pad=1.6)
+    fig.tight_layout(pad=0.4, w_pad=1.6)
     return fig, results
 
 
 def render_png_bytes(spec: Dict[str, Any], dpi: Optional[int] = None) -> Tuple[bytes, List[Dict[str, Any]]]:
     """Render a mode='figure' spec to PNG bytes in memory for instant live preview updates."""
+    plt, _ = _load_mpl()
     with plt.rc_context({**RC, **spec.get("rc", {})}):
         fig, results = _build_mpl_figure(spec)
         buf = io.BytesIO()
@@ -623,6 +684,7 @@ def render_png_bytes(spec: Dict[str, Any], dpi: Optional[int] = None) -> Tuple[b
 
 def figure(spec: Dict[str, Any], base: str) -> Tuple[List[str], List[Dict[str, Any]]]:
     """Render spec into base.png / base.pdf (and base - results.json). Returns (files, results)."""
+    plt, _ = _load_mpl()
     with plt.rc_context({**RC, **spec.get("rc", {})}):
         fig, results = _build_mpl_figure(spec)
         os.makedirs(os.path.dirname(os.path.abspath(base)), exist_ok=True)
@@ -636,7 +698,14 @@ def figure(spec: Dict[str, Any], base: str) -> Tuple[List[str], List[Dict[str, A
             plt.close(fig)
     if any(results):
         rj = f"{base} - results.json"
-        with open(rj, "w", encoding="utf-8") as fh:
+        tmp = f"{rj}.tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(results, fh, ensure_ascii=False, indent=1, default=float)
+            fh.flush()
+            try:
+                os.fsync(fh.fileno())
+            except OSError:
+                pass
+        os.replace(tmp, rj)
         files.append(rj)
     return files, results

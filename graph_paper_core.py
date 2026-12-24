@@ -1,12 +1,14 @@
-"""Graph Paper Studio Core Engine (28_Graph_Paper_Studio/graph_paper_core.py).
+"""What stands between the readings and the sheet: the photopeak and the straight line with their steps as a lab report shows them, the
+MATLAB curve, a comfortable scale, a place for the white box, and the readings from Excel, CSV or the clipboard.
 
-Pure-Python scientific analysis, MATLAB-style Gaussian+PCHIP curve builder, auto-scaling,
-zero-overlap white info-box placement, multi-figure project I/O, and A4 PDF export wrapper.
-Zero GUI imports — cleanly testable and extensible via ANALYSIS_REGISTRY.
+No window here and no matplotlib: it makes the JSON that graph_on_paper.py draws.
 """
 from __future__ import annotations
 
+import copy
 import csv
+import importlib.util
+import io
 import json
 import math
 import re
@@ -15,6 +17,8 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 TOOL_DIR = Path(__file__).resolve().parent
 EXAMPLES_DIR = TOOL_DIR / "examples"
+READINGS = EXAMPLES_DIR / "source" / "e67_data.py"                  # readings of two nuclear laboratory experiments
+SAMPLE = EXAMPLES_DIR / "sample_test_line.json"
 
 RED_GUIDE = "#D62728"
 GREEN_GUIDE = "#1E9E2F"
@@ -115,14 +119,20 @@ def curve_for_matlab(
 # 2. Modular Analysis Registry (Easy to Extend: 1 Function per Analysis Type)
 # ---------------------------------------------------------------------------
 
-def _fmt2(v: float) -> str:
-    return f"{v:.2f}"
+def _unit_from_label(label: str, fallback: str) -> str:
+    m = re.search(r"\(([^)]+)\)", label or "")
+    return m.group(1).strip() if m else fallback
 
 
-def analyse_photo_peak(xs: Sequence[float], ys: Sequence[float], x_min: float = 0.0, **_kw) -> Dict[str, Any]:
-    """Exact nuclear-lab photo-peak analysis matching e67_data.analyse() literally."""
+def _name_from_label(label: str) -> str:
+    """«L.L» of «L.L (volt)»."""
+    return re.sub(r"\s*\([^)]*\)\s*", " ", label or "").strip()
+
+
+def analyse_photo_peak(xs: Sequence[float], ys: Sequence[float], x_min: float = 0.0, xlabel: str = "L.L (volt)", ylabel: str = "C/R", **_kw) -> Dict[str, Any]:
+    """The nuclear laboratory's photopeak, as e67_data.analyse() has it to the letter. The unit and the names are the axes' own."""
     if len(xs) < 3 or len(xs) != len(ys):
-        return {"ok": False, "type": "photo_peak", "error": "يلزم 3 قراءات على الأقل لتحليل القمة الضوئية."}
+        return {"ok": False, "type": "photo_peak", "why": "few", "error": "a photopeak needs at least 3 readings."}
 
     idx = [m for m in range(len(xs)) if xs[m] >= x_min - 1e-12]
     if not idx:
@@ -146,14 +156,20 @@ def analyse_photo_peak(xs: Sequence[float], ys: Sequence[float], x_min: float = 
             "PP": pp,
             "Emax": xs[k],
             "half": half,
-            "error": "تعذّر إيجاد تقاطعي P.P/2 (جرّب تعديل الحد الأدنى لـ x أو أضف قراءات على جانبي القمة).",
+            "why": "half",
+            "error": "the readings do not fall to P.P/2 on both sides of the peak: look for it from another x, or take more readings beside it.",
         }
 
     e1_raw = xs[i - 1] + (half - ys[i - 1]) * (xs[i] - xs[i - 1]) / (ys[i] - ys[i - 1])
     e2_raw = xs[j] + (ys[j] - half) * (xs[j + 1] - xs[j]) / (ys[j] - ys[j + 1])
-    e1 = round(e1_raw + 1e-9, 2)
-    e2 = round(e2_raw + 1e-9, 2)
-    fwhm = round(e2 - e1, 2)
+    dec = max(0, 1 - math.floor(math.log10(min(xs[i] - xs[i - 1], xs[j + 1] - xs[j])) + 1e-9))      # to a tenth of what parts two readings: 2 decimals for 0.1
+    _fmt2 = lambda v: f"{v:.{dec}f}"
+    u = _unit_from_label(xlabel, "")
+    u = " " + u if u else ""
+    xn, yn = _name_from_label(xlabel) or "x", _name_from_label(ylabel) or "y"
+    e1 = round(e1_raw + 1e-9, dec)
+    e2 = round(e2_raw + 1e-9, dec)
+    fwhm = round(e2 - e1, dec)
 
     emax = xs[k]
     res_pct = (fwhm / emax * 100.0) if emax else 0.0
@@ -161,30 +177,30 @@ def analyse_photo_peak(xs: Sequence[float], ys: Sequence[float], x_min: float = 
     sigma = fwhm / 2.36 if fwhm > 0 else 0.0
     wmax = (1.0 / (sigma * math.sqrt(2.0 * math.pi))) if sigma > 0 else 0.0
 
-    dx1 = round(xs[i] - xs[i - 1], 6)
-    dx2 = round(xs[j + 1] - xs[j], 6)
-    pp_s = f"{pp:g}"
-    half_s = f"{half:g}"
+    dx1 = xs[i] - xs[i - 1]
+    dx2 = xs[j + 1] - xs[j]
+    pp_s = f"{pp:.10g}"
+    half_s = f"{half:.10g}"
     steps = [
-        f"P.P = A max = C/R max = {pp_s}   (at L.L = {emax:g} volt)",
-        f"E max = {emax:g} volt",
+        f"P.P = A max = {yn} max = {pp_s}   (at {xn} = {emax:.10g}{u})",
+        f"E max = {emax:.10g}{u}",
         f"P.P / 2 = {pp_s} / 2 = {half_s}",
-        f"E1 = {xs[i - 1]:g} + ({half_s} − {ys[i - 1]:g}) / ({ys[i]:g} − {ys[i - 1]:g}) × {dx1:g} = {_fmt2(e1)} volt",
-        f"E2 = {xs[j]:g} + ({ys[j]:g} − {half_s}) / ({ys[j]:g} − {ys[j + 1]:g}) × {dx2:g} = {_fmt2(e2)} volt",
-        f"FWHM = ΔE = E2 − E1 = {_fmt2(e2)} − {_fmt2(e1)} = {_fmt2(fwhm)} volt",
-        f"R = (ΔE / E max) × 100 % = ({_fmt2(fwhm)} / {emax:g}) × 100 % = {res_pct:.1f} %",
+        f"E1 = {xs[i - 1]:.10g} + ({half_s} − {ys[i - 1]:.10g}) / ({ys[i]:.10g} − {ys[i - 1]:.10g}) × {dx1:.10g} = {_fmt2(e1)}{u}",
+        f"E2 = {xs[j]:.10g} + ({ys[j]:.10g} − {half_s}) / ({ys[j]:.10g} − {ys[j + 1]:.10g}) × {dx2:.10g} = {_fmt2(e2)}{u}",
+        f"FWHM = ΔE = E2 − E1 = {_fmt2(e2)} − {_fmt2(e1)} = {_fmt2(fwhm)}{u}",
+        f"R = (ΔE / E max) × 100 % = ({_fmt2(fwhm)} / {emax:.10g}) × 100 % = {res_pct:.1f} %",
         f"Area = 1.064 × A max × FWHM = 1.064 × {pp_s} × {_fmt2(fwhm)} = {area:.1f}",
-        f"σ = FWHM / 2.36 = {_fmt2(fwhm)} / 2.36 = {sigma:.3f} volt",
+        f"σ = FWHM / 2.36 = {_fmt2(fwhm)} / 2.36 = {sigma:.3f}{u}",
         f"W max = 1 / (σ √(2π)) = 1 / ({sigma:.3f} × 2.507) = {wmax:.2f}",
     ]
 
     box_results = [
         f"P.P = A max = {pp_s}",
         f"P.P / 2 = {half_s}",
-        f"E max = {emax:g} volt",
-        f"E1 = {_fmt2(e1)} volt",
-        f"E2 = {_fmt2(e2)} volt",
-        f"FWHM = E2 − E1 = {_fmt2(fwhm)} volt",
+        f"E max = {emax:.10g}{u}",
+        f"E1 = {_fmt2(e1)}{u}",
+        f"E2 = {_fmt2(e2)}{u}",
+        f"FWHM = E2 − E1 = {_fmt2(fwhm)}{u}",
     ]
 
     return {
@@ -196,6 +212,7 @@ def analyse_photo_peak(xs: Sequence[float], ys: Sequence[float], x_min: float = 
         "E1": e1,
         "E2": e2,
         "FWHM": fwhm,
+        "dec": dec,
         "R": res_pct,
         "Area": area,
         "sigma": sigma,
@@ -214,13 +231,13 @@ def analyse_linear_fit(xs: Sequence[float], ys: Sequence[float], **_kw) -> Dict[
     """Ordinary least-squares straight-line fit: y = m·x + b with R² and standard errors."""
     n = len(xs)
     if n < 2 or n != len(ys):
-        return {"ok": False, "type": "linear_fit", "error": "يلزم نقطتان على الأقل لخط المربعات الصغرى."}
+        return {"ok": False, "type": "linear_fit", "why": "two", "error": "a least-squares line needs at least two readings."}
 
     mx = sum(xs) / n
     my = sum(ys) / n
     sxx = sum((x - mx) ** 2 for x in xs)
     if sxx <= 1e-18:
-        return {"ok": False, "type": "linear_fit", "error": "جميع قيم x متطابقة — لا يمكن حساب الميل."}
+        return {"ok": False, "type": "linear_fit", "why": "same", "error": "every x is the same: there is no slope."}
     sxy = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
     slope = sxy / sxx
     intercept = my - slope * mx
@@ -263,21 +280,31 @@ def analyse_none(xs: Sequence[float], ys: Sequence[float], **_kw) -> Dict[str, A
     return {
         "ok": True,
         "type": "none",
-        "steps_text": f"بلا تحليل إضافي — عدد القراءات: {len(xs)}",
+        "steps_text": f"no analysis; readings: {len(xs)}",
         "box_results": [],
     }
 
 
 ANALYSIS_REGISTRY: Dict[str, Tuple[str, Callable[..., Dict[str, Any]]]] = {
-    "photo_peak": ("طيف بقمة ضوئية (P.P / E1 / E2 / FWHM / R)", analyse_photo_peak),
-    "linear_fit": ("خط مستقيم بالمربعات الصغرى (Slope / Intercept / R²)", analyse_linear_fit),
-    "none": ("بلا تحليل (نقاط ومنحنى فقط)", analyse_none),
+    "photo_peak": ("Spectrum with a photopeak (P.P, E1, E2, FWHM, R)", analyse_photo_peak),
+    "linear_fit": ("Least-squares line (slope, intercept, R²)", analyse_linear_fit),
+    "none": ("No analysis (points and curve only)", analyse_none),
 }
 
 
-def run_analysis(kind: str, xs: Sequence[float], ys: Sequence[float], x_min: float = 0.0) -> Dict[str, Any]:
+def run_analysis(kind: str, xs: Sequence[float], ys: Sequence[float], x_min: float = 0.0, xlabel: str = "L.L (volt)", ylabel: str = "C/R") -> Dict[str, Any]:
     _, fn = ANALYSIS_REGISTRY.get(kind, ANALYSIS_REGISTRY["none"])
-    return fn(xs, ys, x_min=x_min)
+    return fn(xs, ys, x_min=x_min, xlabel=xlabel, ylabel=ylabel)
+
+
+def in_order(xs: Sequence[float], ys: Sequence[float]) -> Tuple[List[float], List[float]]:
+    """The readings from the smallest x up, those of one x as their mean: a curve and a peak need that, however they were written."""
+    if all(a < b for a, b in zip(xs, xs[1:])):
+        return list(xs), list(ys)
+    at: Dict[float, List[float]] = {}
+    for x, y in zip(xs, ys):
+        at.setdefault(x, []).append(y)
+    return sorted(at), [sum(at[x]) / len(at[x]) for x in sorted(at)]
 
 
 # ---------------------------------------------------------------------------
@@ -295,6 +322,17 @@ def _pick_nice_step(raw_step: float) -> float:
         if cand + 1e-12 >= raw_step:
             return round(cand, 10)
     return round(10.0 * base, 10)
+
+
+def _begin(lo: float, hi: float, room: float, from_zero: bool) -> Tuple[float, float]:
+    """Where an axis begins and what 1 cm of it is. From zero, unless the readings would be squeezed into the far half."""
+    if from_zero and 0 <= lo <= 0.5 * hi:
+        return 0.0, _pick_nice_step(hi / room)
+    span = hi - lo if hi - lo > 1e-9 * max(1e-9, abs(hi)) else abs(hi)                  # every reading the same: as large as it is
+    step = _pick_nice_step(span / room)
+    begin = round(math.floor(lo / step + 1e-9) * step, 10)
+    step = _pick_nice_step(max(hi - begin, span) / room)
+    return round(math.floor(begin / step + 1e-9) * step, 10) + 0.0, step
 
 
 def auto_scale(
@@ -321,25 +359,9 @@ def auto_scale(
             "suggest_landscape": False,
         }
 
-    min_x, max_x = min(xs), max(xs)
-    min_y, max_y = min(ys), max(ys)
-
-    x0 = 0.0 if (start_x_zero and min_x >= 0) else min_x
-    y0 = 0.0 if (start_y_zero and min_y >= 0) else min_y
-
-    span_x = max(max_x - x0, 1e-6)
-    span_y = max(max_y - y0, 1e-6)
-
-    xstep = _pick_nice_step(span_x / avail_x)
-    ystep = _pick_nice_step(span_y / avail_y)
-
-    # Align non-zero x0/y0 down to a neat multiple of xstep/ystep
-    if not start_x_zero or min_x < 0:
-        x0 = round(math.floor(min_x / xstep) * xstep, 8)
-        xstep = _pick_nice_step(max(max_x - x0, 1e-6) / avail_x)
-    if not start_y_zero or min_y < 0:
-        y0 = round(math.floor(min_y / ystep) * ystep, 8)
-        ystep = _pick_nice_step(max(max_y - y0, 1e-6) / avail_y)
+    max_x = max(xs)
+    x0, xstep = _begin(min(xs), max_x, avail_x, start_x_zero)
+    y0, ystep = _begin(min(ys), max(ys), avail_y, start_y_zero)
 
     # Comfortable label spacing so numbers never crowd
     xe = 2 if (len(f"{x0 + xstep:g}") >= 4 and not landscape) else 1
@@ -375,7 +397,7 @@ def auto_place_box(
     margin_r = 0.1
     margin_t = 0.2
     candidates = [
-        (round(W - box_w - margin_r, 2), round(H - margin_t, 2)),          # Top-Right (default style)
+        (round(W - box_w - margin_r, 2), round(H - margin_t, 2)),          # Top-Right (the usual place)
         (round(ox + 0.4, 2), round(H - margin_t, 2)),                       # Top-Left
         (round(W - box_w - margin_r, 2), round(oy + box_h + 0.4, 2)),       # Bottom-Right
         (round(ox + 0.4, 2), round(oy + box_h + 0.4, 2)),                   # Bottom-Left
@@ -460,14 +482,29 @@ def default_figure_model(fig_num: int = 1) -> Dict[str, Any]:
     }
 
 
-def _unit_from_label(label: str, fallback: str) -> str:
-    m = re.search(r"\(([^)]+)\)", label or "")
-    return m.group(1).strip() if m else fallback
+def axis_number(v: float, step: float = 1.0) -> str:
+    """A number on an axis, as short as it can be without losing anything: 0.3, 1234567, 6e-10. The engine's fmt() is the same."""
+    if abs(v) < 1e-9 * abs(step):
+        return "0"
+    return f"{round(v, 6) if abs(v) >= 1e-4 else v:.10g}"
+
+
+ASIDE = ("recipe", "recipe_of", "grid_mode", "name", "fig_num")
+
+
+def mark(fig_cfg: Dict[str, Any]) -> str:
+    """What a figure is made of, to know whether anything was changed since its recipe was opened."""
+    return json.dumps({k: v for k, v in fig_cfg.items() if k not in ASIDE}, ensure_ascii=False, sort_keys=True)
 
 
 def build_graph_spec(fig_cfg: Dict[str, Any], settings: Optional[Dict[str, Any]] = None) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Build a 100%-compatible graph_on_paper.py JSON spec + analysis result from a figure model."""
     s = settings or {"grid_w_cm": 18, "grid_h_cm": 27}
+    recipe = fig_cfg.get("recipe")
+    if recipe and fig_cfg.get("recipe_of") == mark(fig_cfg):          # opened and not changed: the graph of the file itself, to the letter
+        spec = copy.deepcopy(recipe)
+        spec["grid"] = "print" if fig_cfg.get("grid_mode", "print") == "print" else None
+        return spec, run_analysis(fig_cfg.get("analysis_type", "none"), *in_order([float(v) for v in fig_cfg["x"]], [float(v) for v in fig_cfg["y"]]), x_min=float(fig_cfg.get("peak_x_min", 0.0)), xlabel=fig_cfg["xlabel"], ylabel=fig_cfg["ylabel"])
     xs_all = [float(v) for v in fig_cfg.get("x", [])]
     ys_all = [float(v) for v in fig_cfg.get("y", [])]
     zoom = fig_cfg.get("zoom_range")
@@ -475,7 +512,9 @@ def build_graph_spec(fig_cfg: Dict[str, Any], settings: Optional[Dict[str, Any]]
     # Run analysis on FULL readings first (so zoomed photo peak still shows exact full-spectrum P.P/E1/E2!)
     analysis_kind = fig_cfg.get("analysis_type", "photo_peak")
     x_min = float(fig_cfg.get("peak_x_min", 0.0))
-    analysis = run_analysis(analysis_kind, xs_all, ys_all, x_min=x_min)
+    labels = {"xlabel": fig_cfg.get("xlabel", "L.L (volt)"), "ylabel": fig_cfg.get("ylabel", "C/R")}
+    xs_up, ys_up = in_order(xs_all, ys_all)
+    analysis = run_analysis(analysis_kind, *((xs_up, ys_up) if analysis_kind == "photo_peak" else (xs_all, ys_all)), x_min=x_min, **labels)
 
     # Curve generation
     curve_mode = fig_cfg.get("curve_mode", "matlab")
@@ -486,16 +525,16 @@ def build_graph_spec(fig_cfg: Dict[str, Any], settings: Optional[Dict[str, Any]]
     if len(xs_all) >= 2:
         if curve_mode == "matlab":
             peak_k = analysis.get("k") if analysis.get("type") == "photo_peak" else None
-            curve_pts, bell_meta = curve_for_matlab(xs_all, ys_all, peak_k=peak_k)
+            curve_pts, bell_meta = curve_for_matlab(xs_up, ys_up, peak_k=peak_k)
         elif curve_mode == "pchip":
-            curve_pts, _ = curve_for_matlab(xs_all, ys_all, peak_k=None)
+            curve_pts, _ = curve_for_matlab(xs_up, ys_up, peak_k=None)
         elif curve_mode == "smooth":
             line_style = "smooth"
         elif curve_mode == "straight":
             if analysis.get("type") == "linear_fit" and analysis.get("ok"):
                 m = analysis["slope"]
                 b = analysis["intercept"]
-                curve_pts = [[xs_all[0], m * xs_all[0] + b], [xs_all[-1], m * xs_all[-1] + b]]
+                curve_pts = [[xv, m * xv + b] for xv in (min(xs_all), max(xs_all))]
             else:
                 line_style = "straight"
         elif curve_mode == "none":
@@ -552,6 +591,7 @@ def build_graph_spec(fig_cfg: Dict[str, Any], settings: Optional[Dict[str, Any]]
         emax = analysis["Emax"]
         e1 = analysis["E1"]
         e2 = analysis["E2"]
+        dec = analysis["dec"]
         segments = [
             [e1, half, e2, half, GREEN_GUIDE],
             [e1, y0, e1, half, GREEN_GUIDE],
@@ -562,19 +602,19 @@ def build_graph_spec(fig_cfg: Dict[str, Any], settings: Optional[Dict[str, Any]]
             segments.append([x0, pp, emax, pp, RED_GUIDE])
             if show_labels:
                 texts = [
-                    [x0 + 0.02, pp + 0.35 * ystep, f"P.P = {pp:g}", "left", RED_GUIDE],
-                    [e2 + 0.02, half + 0.35 * ystep, f"P.P/2 = {half:g}", "left", GREEN_GUIDE],
-                    [e1 - 0.008, 1.0 * ystep, f"E1 = {_fmt2(e1)}", "right", GREEN_GUIDE],
-                    [e2 + 0.008, 1.0 * ystep, f"E2 = {_fmt2(e2)}", "left", GREEN_GUIDE],
-                    [emax + 0.008, 0.4 * ystep, f"E max = {emax:g}", "left", RED_GUIDE],
+                    [x0 + 0.4 * xstep, pp + 0.35 * ystep, f"P.P = {pp:g}", "left", RED_GUIDE],
+                    [e2 + 0.4 * xstep, half + 0.35 * ystep, f"P.P/2 = {half:g}", "left", GREEN_GUIDE],
+                    [e1 - 0.16 * xstep, y0 + 1.0 * ystep, f"E1 = {e1:.{dec}f}", "right", GREEN_GUIDE],
+                    [e2 + 0.16 * xstep, y0 + 1.0 * ystep, f"E2 = {e2:.{dec}f}", "left", GREEN_GUIDE],
+                    [emax + 0.16 * xstep, y0 + 0.4 * ystep, f"E max = {emax:g}", "left", RED_GUIDE],
                 ]
         elif show_labels:
             texts = [
                 [emax - 0.3 * xstep, pp, f"P.P = {pp:g}", "right", RED_GUIDE],
                 [e2 + 0.4 * xstep, half, f"P.P/2 = {half:g}", "left", GREEN_GUIDE],
-                [e1 - 0.15 * xstep, 0.35 * ystep, "E1", "right", GREEN_GUIDE],
-                [e2 + 0.15 * xstep, 0.35 * ystep, "E2", "left", GREEN_GUIDE],
-                [emax, -0.95 * ystep, "E max", "center", RED_GUIDE],
+                [e1 - 0.15 * xstep, y0 + 0.35 * ystep, "E1", "right", GREEN_GUIDE],
+                [e2 + 0.15 * xstep, y0 + 0.35 * ystep, "E2", "left", GREEN_GUIDE],
+                [emax, y0 - 0.95 * ystep, "E max", "center", RED_GUIDE],
             ]
 
     # White info box (auto-populated, custom edited, handwriting blank, or hidden)
@@ -614,10 +654,10 @@ def build_graph_spec(fig_cfg: Dict[str, Any], settings: Optional[Dict[str, Any]]
 
     # Bottom note line ("MATLAB curve.  x: 1 cm = ...; y: 1 cm = ...")
     if fig_cfg.get("note_auto", True):
-        x_u = _unit_from_label(fig_cfg.get("xlabel", "L.L (volt)"), "units")
-        y_u = _unit_from_label(fig_cfg.get("ylabel", "C/R"), "counts")
-        prefix = "MATLAB curve.   " if curve_mode in ("matlab", "pchip") else ""
-        note_text = f"{prefix}x: 1 cm = {xstep:g} {x_u};  y: 1 cm = {ystep:g} {y_u}"
+        x_u = _unit_from_label(labels["xlabel"], "")
+        y_u = _unit_from_label(labels["ylabel"], "counts" if re.match(r"(C[./]?R|N|counts?)\b", labels["ylabel"], re.I) else "")
+        prefix = "Smooth curve.   " if curve_mode in ("matlab", "pchip") else ""
+        note_text = f"{prefix}x: 1 cm = {xstep:g} {x_u}".rstrip() + f";  y: 1 cm = {ystep:g} {y_u}".rstrip()
     else:
         note_text = str(fig_cfg.get("note", ""))
 
@@ -651,20 +691,32 @@ def build_graph_spec(fig_cfg: Dict[str, Any], settings: Optional[Dict[str, Any]]
         spec["box"] = box_spec
     if bell_meta is not None:
         spec["_bell"] = bell_meta
+    if recipe:                                                         # changed: what is not made here comes from the file
+        for k in ("title", "marker", "marker_color", "line_color", "line_width"):
+            if k in recipe:
+                spec[k] = recipe[k]
+            elif k == "marker":
+                spec.pop("marker")                                     # red crosses, as the file has them
+        if recipe.get("tables") and [float(v) for v in recipe.get("x", [])] == xs_plot and [float(v) for v in recipe.get("y", [])] == ys_plot:
+            spec["tables"] = copy.deepcopy(recipe["tables"])           # a table of other readings would lie
     return spec, analysis
 
 
 def make_zoom_figure(source_fig: Dict[str, Any], new_fig_num: int, lo: Optional[float] = None, hi: Optional[float] = None) -> Dict[str, Any]:
     """Create a Fig. (4)-style magnified photo-peak figure from a parent spectrum figure."""
     zf = json.loads(json.dumps(source_fig))
-    xs = [float(v) for v in zf.get("x", [])]
-    ys = [float(v) for v in zf.get("y", [])]
+    xs, ys = in_order([float(v) for v in zf.get("x", [])], [float(v) for v in zf.get("y", [])])
     analysis = analyse_photo_peak(xs, ys, x_min=float(zf.get("peak_x_min", 0.0)))
 
     if lo is None or hi is None:
         emax = analysis.get("Emax", xs[len(xs) // 2] if xs else 2.0)
-        lo = round(max(xs[0] if xs else 0.0, emax - 0.3), 2)
-        hi = round(min(xs[-1] if xs else emax + 0.4, emax + 0.4), 2)
+        lo, hi = emax - 0.3, emax + 0.4                                # the usual window, in volts
+        inside = sum(lo <= xv <= hi for xv in xs)
+        if inside < 5 or inside > 0.6 * len(xs):                       # x is of another size: as wide as the peak asks
+            w = analysis.get("FWHM") or (xs[-1] - xs[0]) / 8
+            lo, hi = analysis.get("E1", emax) - 1.5 * w, analysis.get("E2", emax) + 1.9 * w
+        digits = 2 - math.floor(math.log10(max(hi - lo, 1e-9)) + 1e-9) - 1
+        lo, hi = round(max(xs[0] if xs else 0.0, lo), max(digits, 0)), round(min(xs[-1] if xs else hi, hi), max(digits, 0))
 
     parent_num = source_fig.get("fig_num", 1)
     zf["fig_num"] = new_fig_num
@@ -672,7 +724,7 @@ def make_zoom_figure(source_fig: Dict[str, Any], new_fig_num: int, lo: Optional[
     zf["zoom_range"] = [lo, hi]
     zf["auto_scale"] = False
     zf["x0"] = lo
-    zf["xstep"] = 0.05
+    zf["xstep"] = _pick_nice_step((hi - lo) / (24.5 if zf.get("landscape") else 16.5))
     zf["xlabels_every"] = 2
     zf["ylabels_every"] = 2
     # Auto-pick comfortable ystep for magnified peak height
@@ -681,10 +733,11 @@ def make_zoom_figure(source_fig: Dict[str, Any], new_fig_num: int, lo: Optional[
     zf["y0"] = 0.0
 
     extra_meta = source_fig.get("title_lines", [])[-1] if source_fig.get("title_lines") else ""
+    x_name = _name_from_label(zf.get("xlabel", "")) or "x"
     zf["title_lines"] = [
         f"Fig. ({new_fig_num})",
         f"The photo peak of Fig. ({parent_num})",
-        f"(magnified, L.L {lo:g} to {hi:g})",
+        f"(magnified, {x_name} {lo:g} to {hi:g})",
         extra_meta,
     ]
     zf["box_mode"] = "auto"
@@ -696,50 +749,75 @@ def make_zoom_figure(source_fig: Dict[str, Any], new_fig_num: int, lo: Optional[
 # 5. Clipboard (Excel/WPS), CSV, Legacy JSON & Built-in Experiment Loaders
 # ---------------------------------------------------------------------------
 
-def parse_pasted_xy(raw_text: str) -> Tuple[List[float], List[float]]:
-    """Parse 2-column numeric text pasted from Excel, WPS, or CSV (tabs, commas, semicolons, spaces)."""
+DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩٫−", "0123456789.-")
+
+
+def number(text: str) -> float:
+    """A reading as people and Excel write it: 0.1, 0,1, 1,111 (a thousand), Arabic digits, a true minus. ValueError otherwise."""
+    s = str(text).strip().translate(DIGITS).replace("\u00a0", "")
+    if re.fullmatch(r"-?[1-9]\d{0,2}(,\d{3})+(\.\d+)?", s):
+        s = s.replace(",", "")
+    v = float(s.replace(",", ".") if "." not in s else s)
+    if not math.isfinite(v):
+        raise ValueError(text)
+    return v
+
+
+def rows_of(text: str) -> List[List[str]]:
+    """The cells of a pasted or saved table, whatever parts them: Tab, a semicolon, a comma, or only spaces."""
+    lines = [ln for ln in (text or "").splitlines() if ln.strip()]
+    if not lines:
+        return []
+    mark = next((d for d in ("\t", ";") if d in lines[0]), None)
+    if mark is None and all(len(ln.split()) >= 2 and "," not in re.sub(r"\d,\d", "", ln) for ln in lines[1:] or lines):
+        return [ln.split() for ln in lines]                            # «0,1  266»: spaces part them, the comma is a decimal point
+    return [r for r in csv.reader(io.StringIO("\n".join(lines)), delimiter=mark or ",") if any(c.strip() for c in r)]
+
+
+def xy_of(rows: Sequence[Sequence[Any]]) -> Dict[str, Any]:
+    """The first two columns as readings, their headings, and how many lines were not two numbers (never dropped in silence)."""
     xs: List[float] = []
     ys: List[float] = []
-    for line in (raw_text or "").splitlines():
-        s = line.strip()
-        if not s:
-            continue
-        parts = [p for p in re.split(r"[\t,;]+|\s+", s) if p]
-        if len(parts) < 2:
-            continue
+    head, left = None, 0
+    for i, r in enumerate(rows):
+        cells = [str(c).strip() for c in r]
         try:
-            xv = float(parts[0].replace(",", "."))
-            yv = float(parts[1].replace(",", "."))
-            xs.append(xv)
-            ys.append(yv)
-        except ValueError:
-            continue  # gracefully skip header rows like "L.L  C/R"
-    return xs, ys
+            x, y = number(cells[0]), number(cells[1])
+        except (ValueError, IndexError):
+            if not xs and head is None and len(cells) >= 2 and cells[0] and cells[1]:
+                head = (cells[0], cells[1])
+            elif any(cells):
+                left += 1
+            continue
+        xs.append(x)
+        ys.append(y)
+    return {"x": xs, "y": ys, "xlabel": head[0] if head else "", "ylabel": head[1] if head else "", "left": left}
 
 
-def load_csv_xy(csv_path: Path) -> Tuple[List[float], List[float], str, str]:
-    """Load first 2 numeric columns from a CSV file plus detected axis headers."""
-    xs: List[float] = []
-    ys: List[float] = []
-    xlabel, ylabel = "L.L (volt)", "C/R"
-    with csv_path.open("r", encoding="utf-8-sig", newline="") as fh:
-        reader = csv.reader(fh)
-        for idx, row in enumerate(reader):
-            cells = [c.strip() for c in row if c.strip() != ""]
-            if len(cells) < 2:
-                continue
-            try:
-                xs.append(float(cells[0]))
-                ys.append(float(cells[1]))
-            except ValueError:
-                if idx == 0:
-                    xlabel, ylabel = cells[0], cells[1]
-    return xs, ys, xlabel, ylabel
+def parse_pasted_xy(raw_text: str) -> Dict[str, Any]:
+    """Two columns copied from Excel, WPS or a CSV."""
+    return xy_of(rows_of(raw_text))
+
+
+def load_xy(path: Path) -> Dict[str, Any]:
+    """The readings of a .csv, .tsv, .txt or .xlsx file (the Arabic code page too: older Excels save in it)."""
+    path = Path(path)
+    if path.suffix.lower() == ".xlsx":
+        spec = importlib.util.spec_from_file_location("graph_figure_mode", TOOL_DIR / "figure_mode.py")
+        fm = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fm)
+        return xy_of(fm.read_xlsx_rows(path))
+    raw = path.read_bytes()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("cp1256", errors="replace")
+    return xy_of(rows_of(text))
 
 
 def fig_model_from_legacy_json(spec_path: Path, fig_num: int = 1) -> Dict[str, Any]:
     """Import an existing graph_on_paper.py JSON spec cleanly into a Studio figure model."""
-    raw = json.loads(spec_path.read_text(encoding="utf-8"))
+    raw = json.loads(Path(spec_path).read_text(encoding="utf-8-sig"))
     m = default_figure_model(fig_num)
     m["name"] = spec_path.stem
     m["x"] = [float(v) for v in raw.get("x", [])]
@@ -783,17 +861,20 @@ def fig_model_from_legacy_json(spec_path: Path, fig_num: int = 1) -> Dict[str, A
             m["zoom_range"] = [m["x0"], max(m["x"])]
     else:
         m["analysis_type"] = "none"
+    m["recipe"], m["recipe_of"] = raw, ""
+    m["recipe_of"] = mark(m)
     return m
 
 
 def build_builtin_experiment(exp_key: str) -> Dict[str, Any]:
-    """Build ready-to-edit multi-figure project from the copied nuclear-lab Exp 06 / Exp 07 data."""
-    import sys as _sys
-
-    src_dir = EXAMPLES_DIR / "source"
-    if str(src_dir) not in _sys.path:
-        _sys.path.insert(0, str(src_dir))
-    import e67_data  # type: ignore
+    """A project ready to change: the readings of experiment 6 or 7, or the line that tests the printer."""
+    if exp_key not in ("exp06", "exp07") or not READINGS.is_file():
+        if SAMPLE.is_file():
+            return {"project_name": "Test line", "figures": [fig_model_from_legacy_json(SAMPLE, 1)]}
+        return {"project_name": "New project", "figures": [default_figure_model(1)]}
+    spec = importlib.util.spec_from_file_location("graph_e67_data", READINGS)
+    e67_data = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(e67_data)
 
     figs: List[Dict[str, Any]] = []
     if exp_key == "exp06":
@@ -847,9 +928,3 @@ def build_builtin_experiment(exp_key: str) -> Dict[str, Any]:
             ]
             figs.append(zf)
         return {"project_name": "Exp 07 — Scintillation Detector Window Width", "figures": figs}
-
-    # Sample straight-line calibration experiment
-    sample = EXAMPLES_DIR / "sample_test_line.json"
-    if sample.is_file():
-        return {"project_name": "مثال — خط تجريبي للمحاذاة", "figures": [fig_model_from_legacy_json(sample, 1)]}
-    return {"project_name": "مشروع رسم بياني جديد", "figures": [default_figure_model(1)]}
