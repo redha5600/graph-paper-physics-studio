@@ -12,6 +12,7 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0 the Python
 
 ### Fixed
 - **A table with an empty column** (the first, or one between x and y, as copied from Excel) gave "fewer than two readings". Such a column is passed over now.
+- **A table with a title in the first cell**, or with a column of words or times beside the readings, gave the same error. The first two columns that hold numbers are x and y now, and what was passed over is named.
 - On a computer without Times New Roman, Arabic letters were empty boxes.
 
 ### Changed

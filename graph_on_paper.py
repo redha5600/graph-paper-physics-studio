@@ -375,6 +375,8 @@ def from_table(path, analysis='none', peak_from=0.0, landscape=False, real_paper
     if t['columns'] > 2 and columns is None:
         warn.append(f"the table has {t['columns']} columns of numbers, and only the first two were drawn: \"{t['ylabel'] or 'column 2'}\" against "
                     f"\"{t['xlabel'] or 'column 1'}\". For others: --columns 2,3")
+    for c, said in t['passed']:
+        warn.append(f'column {c} ("{said}") is not numbers and was passed over')
     if any(r['left'] for r in read):
         warn.append(f"{max(r['left'] for r in read)} line(s) of the table are not two numbers and were left out")
     if several and not ylabel:

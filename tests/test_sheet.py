@@ -130,7 +130,18 @@ class Sheet(unittest.TestCase):
             r = gpc.parse_pasted_xy(text)
             self.assertEqual((r["x"], r["y"], r["xlabel"], r["ylabel"]), ([1, 2], [10, 20], "V", "I"))
         r = gpc.parse_pasted_xy("V\tI\tT\n1\t10\t100\n2\t\t200\n3\t30\t300")               # one empty cell is a reading left out, not the next column's
-        self.assertEqual((r["x"], r["y"], r["left"]), ([1, 3], [10, 30], 1))
+        self.assertEqual((r["x"], r["y"], r["left"], r["passed"]), ([1, 3], [10, 30], 1, []))
+
+    def test_words_beside_the_readings_are_passed_over_and_told(self) -> None:
+        r = gpc.parse_pasted_xy("Experiment 6\t\t\n\tV\tI\n\t1\t10\n\t2\t20")                     # a title in the first cell, the table under it and to the right
+        self.assertEqual((r["x"], r["y"], r["xlabel"], r["ylabel"], r["passed"]), ([1, 2], [10, 20], "V", "I", [(1, "Experiment 6")]))
+        r = gpc.parse_pasted_xy("V\tnote\tI\n1\tok\t10\n2\tok\t20")
+        self.assertEqual((r["x"], r["y"], r["xlabel"], r["ylabel"], r["passed"]), ([1, 2], [10, 20], "V", "I", [(2, "note")]))
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "t.csv").write_text("time,V,I\n10:30,1,10\n10:31,2,20\n", encoding="utf-8")
+            said = run(Path(d) / "t.csv").stdout
+            self.assertIn('column 1 ("time") is not numbers and was passed over', said)
+            self.assertNotIn("left out", said)
 
     def test_arabic_titles(self) -> None:
         new = hasattr(gop.matplotlib.ft2font, "__libraqm_version__")

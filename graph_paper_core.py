@@ -840,11 +840,15 @@ def rows_of(text: str) -> List[List[str]]:
 
 
 def xy_of(rows: Sequence[Sequence[Any]], columns: Optional[Tuple[int, int]] = None) -> Dict[str, Any]:
-    """Two columns as readings (the first two that are not empty from top to bottom, unless told), their headings, how many lines were
-    not two numbers, and how many columns of numbers the table has: what is left out is never left out in silence."""
+    """Two columns as readings (the first two that hold numbers, unless told), their headings, how many lines were not two numbers, how
+    many columns of numbers the table has, and the columns passed over: what is left out is never left out in silence."""
+    numeric, passed = number_columns(rows), []
     if columns is None:
-        used = [k + 1 for k in range(max(map(len, rows), default=0)) if any(k < len(r) and str(r[k]).strip() for r in rows)]
-        columns = (*used, 1, 2)[:2] if len(used) >= 2 else (1, 2)
+        columns = (numeric[0], numeric[1]) if len(numeric) >= 2 else (1, 2)
+        for k in range(1, columns[1]):                                 # words before them: a title over the table, a column of times
+            said = next((str(r[k - 1]).strip() for r in rows if len(r) >= k and str(r[k - 1]).strip()), "")
+            if said and k != columns[0]:
+                passed.append((k, said))
     a, b = columns[0] - 1, columns[1] - 1
     if min(a, b) < 0:
         raise ValueError("columns are counted from 1")
@@ -863,11 +867,11 @@ def xy_of(rows: Sequence[Sequence[Any]], columns: Optional[Tuple[int, int]] = No
             continue
         xs.append(x)
         ys.append(y)
-    return {"x": xs, "y": ys, "xlabel": head[0] if head else "", "ylabel": head[1] if head else "", "left": left, "columns": number_columns(rows)}
+    return {"x": xs, "y": ys, "xlabel": head[0] if head else "", "ylabel": head[1] if head else "", "left": left, "columns": len(numeric), "passed": passed}
 
 
-def number_columns(rows: Sequence[Sequence[Any]]) -> int:
-    """How many columns hold at least two numbers."""
+def number_columns(rows: Sequence[Sequence[Any]]) -> List[int]:
+    """The columns that hold at least two numbers, counted from 1."""
     count: Dict[int, int] = {}
     for r in rows:
         for i, c in enumerate(r):
@@ -876,7 +880,7 @@ def number_columns(rows: Sequence[Sequence[Any]]) -> int:
             except ValueError:
                 continue
             count[i] = count.get(i, 0) + 1
-    return sum(n >= 2 for n in count.values())
+    return sorted(i + 1 for i, n in count.items() if n >= 2)
 
 
 def parse_pasted_xy(raw_text: str) -> Dict[str, Any]:
