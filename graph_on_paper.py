@@ -1,13 +1,20 @@
 """Print a graph directly onto a real sheet of A4 graph paper (no grid is printed: the paper has it).
 
 Usage (from this folder):
-  py graph_on_paper.py --calibrate              -> معايرة.pdf  (print it once on plain paper, then on graph paper)
+  py graph_on_paper.py readings.csv             -> readings.pdf, the scale chosen for you, and "readings - graph.json" to change it by
+                                                   (.csv, .tsv, .txt or .xlsx: two columns, x then y, their titles in the first line)
+      --analysis photo_peak | linear_fit           the photopeak (E max, E1, E2, FWHM, R) or the least-squares line, worked out,
+                                                   drawn on the sheet, and its steps printed for the report
+      --peak-from X                                look for the photopeak above this x (past the noise and the Compton edge)
+      --landscape                                  x along the long side of the sheet
+      --real-paper                                 no grid is printed: the sheet in the printer is real graph paper
+  py graph_on_paper.py --calibrate              -> calibration.pdf  (print it once on plain paper, then on graph paper)
   py graph_on_paper.py spec.json                -> <spec name>.pdf  (print at 100%, Actual size)
   py graph_on_paper.py spec.json --preview      -> same, plus a faint grid, for checking on screen only
 
 settings.json  (measured on YOUR graph paper, in mm):
   grid_left_mm / grid_top_mm : distance from the sheet's left / top edge to the grid's outer left / top line
-  grid_w_cm / grid_h_cm      : grid size in cm (18 x 27 cm standard sheet)
+  grid_w_cm / grid_h_cm      : grid size in cm (18 x 27 is common; measure yours)
   shift_x_mm / shift_y_mm    : printer correction found with the calibration page (+x = move print right, +y = move down)
 
 spec.json (same meaning as course-builder copysheet.plot):
@@ -26,9 +33,13 @@ spec.json (same meaning as course-builder copysheet.plot):
   marker          : "o" = MATLAB-like open circles (default: red crosses); marker_color, line_color, line_width
   segments        : optional [[x1, y1, x2, y2], ...] dashed guide lines (data units)
   texts           : optional [[x, y, "text", "left"|"right"|"center"], ...] labels (data units)
+
+"mode": "figure" in a spec sends it to figure_mode.py: a figure for a report instead of a sheet of graph paper.
+
+From Python: build_figure(), plot(), plot_multi_pdf(), render_png_bytes(), load_settings(), save_settings().
 """
 import io
-import json, sys, os, argparse
+import json, sys, os, argparse, time
 from pathlib import Path
 import matplotlib
 matplotlib.use('Agg')
@@ -43,52 +54,43 @@ FONT = {'family': 'serif', 'serif': ['Times New Roman', 'STIXGeneral', 'DejaVu S
 plt.rc('font', **FONT)
 plt.rc('mathtext', fontset='stix')
 
-DEFAULT_SETTINGS = {
-    'grid_left_mm': 15.0,
-    'grid_top_mm': 13.5,
-    'grid_w_cm': 18,
-    'grid_h_cm': 27,
-    'shift_x_mm': 0.0,
-    'shift_y_mm': 0.0,
-}
-
-
-def settings_file_path() -> Path:
-    """Resolve portable settings path inside عمل/user_data if present, else beside graph_on_paper.py."""
-    here = Path(HERE)
-    for anc in here.parents:
-        ud = anc / 'user_data'
-        if ud.is_dir():
-            return ud / 'graph_paper_settings.json'
-    return here / 'settings.json'
+DEFAULT_SETTINGS = {'grid_left_mm': 15.0, 'grid_top_mm': 13.5, 'grid_w_cm': 18, 'grid_h_cm': 27, 'shift_x_mm': 0.0, 'shift_y_mm': 0.0}
+SETTINGS = Path(HERE) / 'settings.json'
 
 
 def load_settings(settings_path=None):
-    s = dict(DEFAULT_SETTINGS)
-    local_p = Path(HERE) / 'settings.json'
-    if local_p.is_file():
+    """Where the grid is on the paper. No file: the usual numbers. A file that another program holds is asked for again for a
+    second; one that cannot be read raises, for a graph printed in the wrong place wastes the sheet without a word."""
+    p, s = Path(settings_path) if settings_path else SETTINGS, dict(DEFAULT_SETTINGS)
+    for left in range(9, -1, -1):
         try:
-            s.update(json.loads(local_p.read_text(encoding='utf-8')))
-        except Exception:
-            pass
-    p = Path(settings_path) if settings_path else settings_file_path()
-    if p.is_file():
-        try:
-            s.update(json.loads(p.read_text(encoding='utf-8')))
-        except Exception:
-            pass
-    return s
+            s.update(json.loads(p.read_text(encoding='utf-8-sig')))
+            return s
+        except FileNotFoundError:
+            return s
+        except OSError:
+            if not left:
+                raise
+            time.sleep(0.1)
 
 
-def save_settings(new_settings: dict, settings_path=None) -> Path:
-    s = load_settings(settings_path)
-    for k in DEFAULT_SETTINGS:
-        if k in new_settings:
-            s[k] = new_settings[k]
-    p = Path(settings_path) if settings_path else settings_file_path()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(s, ensure_ascii=False, indent=2), encoding='utf-8')
-    return p
+def save_settings(new, settings_path=None):
+    """The measurements in `new` over what is there; written whole or not at all."""
+    p = Path(settings_path) if settings_path else SETTINGS
+    s = {**load_settings(p), **{k: new[k] for k in DEFAULT_SETTINGS if k in new}}
+    tmp = p.with_name(p.name + '.tmp')
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(s, f, ensure_ascii=False, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    for left in range(9, -1, -1):
+        try:
+            os.replace(tmp, p)
+            return p
+        except PermissionError:
+            if not left:
+                raise
+            time.sleep(0.1)
 
 
 def page():
@@ -109,7 +111,6 @@ def frame(s, landscape):
         return (lambda u, v: (L + u * 10, T + (H - v) * 10)), W, H, 0
     # landscape: x along the long side. The reader turns the sheet 90 deg CLOCKWISE (the paper's top edge goes to
     # the right): x grows up the page, y grows from the right edge to the left, text reads bottom-to-top.
-    # Fixed 10 Dec 2026: y used to grow to the right, a mirror image (y fell as you read); nothing had used it yet.
     return (lambda u, v: (L + (W - v) * 10, T + (H - u) * 10)), H, W, 90
 
 
@@ -118,8 +119,8 @@ def text(ax, P, u, v, s, size=9, ha='center', va='center', rot=0, **kw):
     ax.text(x, y, s, fontsize=size, ha=ha, va=va, rotation=rot, rotation_mode='anchor', **kw)
 
 
-def calibrate(out):
-    s = load_settings()
+def calibrate(out, settings=None):
+    s = dict(settings) if settings is not None else load_settings()
     fig, ax = page()
     P, W, H, _ = frame(s, False)
     k = dict(color='black', lw=0.4)
@@ -168,13 +169,15 @@ def smooth_path(pts, n=12):
     return out
 
 
-def fmt(v):
-    v = round(v, 6)
-    return f'{v:g}'
+def fmt(v, step=1.0):
+    """A number on an axis, as short as it can be without losing anything: 0.3, 1234567, 6e-10."""
+    if abs(v) < 1e-9 * abs(step):
+        return '0'
+    return f'{round(v, 6) if abs(v) >= 1e-4 else v:.10g}'
 
 
 def build_figure(spec, preview=False, settings=None):
-    """Build exact 210x297 mm A4 Matplotlib figure for spec; returns (fig, out_of_grid_points)."""
+    """The A4 sheet, 210 x 297 mm exactly, and the readings that fall outside its grid."""
     s = dict(settings) if settings is not None else load_settings()
     land = bool(spec.get('landscape'))
     P, W, H, rot = frame(s, land)
@@ -185,30 +188,27 @@ def build_figure(spec, preview=False, settings=None):
     V = lambda y: oy + (y - y0) / ys
     full = spec.get('grid') == 'print'   # a real printed graph-paper grid (for plain white paper)
     if preview or full:
-        buckets = {}
-        if full:   # mm, cm, 5 cm lines standard millimeter graph paper
+        segs, cols, wids = [], [], []                          # one collection instead of 452 lines: the same picture, faster
+        if full:   # mm, cm and 5 cm lines, as on real graph paper
             sty = lambda k: ('#d2753d', 0.75) if k % 50 == 0 else (('#e39a6a', 0.45) if k % 10 == 0 else ('#f4cdb4', 0.18))
         else:      # faint grid, screen only
             sty = lambda k: ('#f2b48f', 0.5) if k % 10 == 0 else ('#fbe3d4', 0.2)
         for u in range(W * 10 + 1):
-            a, b = P(u / 10, 0), P(u / 10, H); key = sty(u)
-            buckets.setdefault(key, []).append((a, b))
+            c, w = sty(u); segs.append((P(u / 10, 0), P(u / 10, H))); cols.append(c); wids.append(w)
         for v in range(H * 10 + 1):
-            a, b = P(0, v / 10), P(W, v / 10); key = sty(v)
-            buckets.setdefault(key, []).append((a, b))
-        for (c, w), segs in buckets.items():
-            ax.add_collection(LineCollection(segs, colors=c, linewidths=w, zorder=0))
+            c, w = sty(v); segs.append((P(0, v / 10), P(W, v / 10))); cols.append(c); wids.append(w)
+        ax.add_collection(LineCollection(segs, colors=cols, linewidths=wids, capstyle='projecting', zorder=0))
     # axes
     a, b = P(0, oy), P(W, oy); ax.plot([a[0], b[0]], [a[1], b[1]], color='black', lw=0.9)
     a, b = P(ox, 0), P(ox, H); ax.plot([a[0], b[0]], [a[1], b[1]], color='black', lw=0.9)
     # numbers on every Nth cm line
     ex, ey = max(1, int(spec.get('xlabels_every', 1))), max(1, int(spec.get('ylabels_every', 1)))
     for k in range(0, int(W - ox) + 1, ex):
-        text(ax, P, ox + k, oy - 0.45, fmt(x0 + k * xs), 8, rot=rot)
+        text(ax, P, ox + k, oy - 0.45, fmt(x0 + k * xs, xs), 8, rot=rot)
     for k in range(0, int(H - oy) + 1, ey):
         if k == 0:
             continue
-        text(ax, P, ox - 0.2, oy + k, fmt(y0 + k * ys), 8, ha='right', rot=rot)
+        text(ax, P, ox - 0.2, oy + k, fmt(y0 + k * ys, ys), 8, ha='right', rot=rot)
     text(ax, P, W - 0.1, oy - 1.05, spec.get('xlabel', 'x'), 10, ha='right', rot=rot, weight='bold')
     text(ax, P, ox + 0.2, H - 0.35, spec.get('ylabel', 'y'), 10, ha='left', rot=rot, weight='bold')
     # data
@@ -234,7 +234,9 @@ def build_figure(spec, preview=False, settings=None):
         for i, line_txt in enumerate(b['lines']):
             text(ax, P, b['u'] + 0.15, b['v'] - 0.33 - i * lh, line_txt, b.get('size', 7.5), ha='left', rot=rot, zorder=6,
                  weight='bold' if i < b.get('bold', 1) else 'normal')
-    # Optional readings tables inside the grid (Exp 8 style)
+    # tables inside the grid, e.g. the readings:
+    # {"u": cm from left, "v": top in cm from bottom, "cols": [width cm, ...], "rows": [[cell, ...], ...],
+    #  "header": n header rows (bold), "group": a thicker line every n columns, "title": optional, "line_h", "size"}
     for tb in spec.get('tables', []):
         lh, cw, rows = tb.get('line_h', 0.42), tb['cols'], tb['rows']
         tw, th = sum(cw), (lh if tb.get('title') else 0)
@@ -266,7 +268,7 @@ def build_figure(spec, preview=False, settings=None):
             ax.plot([x - 1.2, x + 1.2], [y - 1.2, y + 1.2], color='#c00000', lw=0.7)
             ax.plot([x - 1.2, x + 1.2], [y + 1.2, y - 1.2], color='#c00000', lw=0.7)
         if spec.get('point_values'):
-            text(ax, P, u + 0.15, v + 0.3, fmt(yv), 6.5, ha='left', rot=rot, color='#c00000')
+            text(ax, P, u + 0.15, v + 0.3, fmt(yv, ys), 6.5, ha='left', rot=rot, color='#c00000')
     if spec.get('title'):
         text(ax, P, 0, H + 0.4, spec['title'], 10, ha='left', rot=rot, weight='bold')
     if spec.get('note'):
@@ -283,7 +285,7 @@ def plot(spec, out, preview=False, settings=None):
 
 
 def render_png_bytes(spec, preview=True, dpi=115, settings=None):
-    """Render live A4 preview to PNG bytes in memory without touching disk."""
+    """The sheet as a PNG in memory."""
     fig, bad = build_figure(spec, preview=preview, settings=settings)
     buf = io.BytesIO()
     fig.savefig(buf, format='png', dpi=dpi, facecolor='white')
@@ -292,7 +294,7 @@ def render_png_bytes(spec, preview=True, dpi=115, settings=None):
 
 
 def plot_multi_pdf(specs, out, preview=False, settings=None):
-    """Export multiple graph specs sequentially into a single multi-page A4 PDF."""
+    """Several graphs, one sheet each, in one PDF."""
     all_bad = []
     with PdfPages(out) as pdf:
         for idx, sp in enumerate(specs):
@@ -304,37 +306,80 @@ def plot_multi_pdf(specs, out, preview=False, settings=None):
     return out, all_bad
 
 
+TABLES = ('.csv', '.tsv', '.txt', '.xlsx')
+
+
+def from_table(path, analysis='none', peak_from=0.0, landscape=False, real_paper=False, settings=None):
+    """The graph of a table of readings, with a scale that fills the sheet: (spec, what was worked out, lines left out)."""
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import graph_paper_core as core
+    t = core.load_xy(path)
+    if len(t['x']) < 2:
+        raise ValueError(f'{Path(path).name}: fewer than two readings (two columns of numbers, x then y)')
+    fig = {**core.default_figure_model(1), 'x': t['x'], 'y': t['y'], 'xlabel': t['xlabel'] or 'x', 'ylabel': t['ylabel'] or 'y',
+           'analysis_type': analysis, 'peak_x_min': peak_from, 'curve_mode': 'matlab' if analysis == 'photo_peak' else 'straight',
+           'landscape': landscape, 'grid_mode': 'paper' if real_paper else 'print', 'title_lines': ['Fig. (1)', Path(path).stem],
+           'box_mode': 'auto' if analysis != 'none' else 'hidden'}
+    spec, result = core.build_graph_spec(fig, settings or load_settings())
+    return spec, result, t['left']
+
+
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument('spec', nargs='?')
-    ap.add_argument('--calibrate', action='store_true')
-    ap.add_argument('--out', default='')
-    ap.add_argument('--preview', action='store_true')
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(encoding='utf-8')          # the steps have \u03c3 and \u2212 in them, which an old console cannot print
+    ap = argparse.ArgumentParser(description='Lab graphs at true scale on A4 graph paper: 1 cm in the file is 1 cm on the sheet.')
+    ap.add_argument('spec', nargs='?', help='a table of readings (.csv .tsv .txt .xlsx) or a graph spec (.json)')
+    ap.add_argument('--analysis', default='none', choices=['none', 'photo_peak', 'linear_fit'], help='for a table: what to work out and draw')
+    ap.add_argument('--peak-from', type=float, default=0.0, help='for a table: look for the photopeak above this x')
+    ap.add_argument('--landscape', action='store_true', help='for a table: x along the long side of the sheet')
+    ap.add_argument('--real-paper', action='store_true', help='for a table: print no grid, the sheet has one')
+    ap.add_argument('--calibrate', action='store_true', help='the page that finds how far your printer is off')
+    ap.add_argument('--out', default='', help='the PDF to write')
+    ap.add_argument('--settings', default='', help='another settings.json (another paper, another printer)')
+    ap.add_argument('--preview', action='store_true', help='a faint grid, to look at on the screen only')
     ap.add_argument('--multi-pdf', default='', help='Path to JSON list of specs to export into --out multi-page PDF')
     a = ap.parse_args()
+    cfg_settings = load_settings(a.settings) if a.settings else None
     if a.multi_pdf:
-        specs = json.loads(Path(a.multi_pdf).read_text(encoding='utf-8'))
+        specs = json.loads(Path(a.multi_pdf).read_text(encoding='utf-8-sig'))
         out_p = a.out or str(Path(a.multi_pdf).with_suffix('.pdf'))
-        out, all_bad = plot_multi_pdf(specs, out_p, preview=a.preview)
+        out, all_bad = plot_multi_pdf(specs, out_p, preview=a.preview, settings=cfg_settings)
         print(out)
         if all_bad:
             print('WARNING: points outside the grid:', all_bad)
         return
     if a.calibrate or not a.spec:
-        out_p = a.out or os.path.join(HERE, 'معايرة.pdf')
-        print(calibrate(out_p))
+        out_p = a.out or os.path.join(HERE, 'calibration.pdf')
+        print(calibrate(out_p, settings=cfg_settings))
         return
-    spec = json.load(open(a.spec, encoding='utf-8'))
     base = os.path.splitext(a.spec)[0]
-    if spec.get('mode') == 'figure':
+    if a.spec.lower().endswith(TABLES):
+        try:
+            spec, result, left = from_table(a.spec, a.analysis, a.peak_from, a.landscape, a.real_paper, cfg_settings)
+        except (OSError, ValueError) as e:
+            sys.exit(f'ERROR: {e}')
+        out, bad = plot(spec, a.out or (base + (' - preview.pdf' if a.preview else '.pdf')), a.preview, settings=cfg_settings)
+        recipe = f'{os.path.splitext(out)[0]} - graph.json'
+        Path(recipe).write_text(json.dumps(spec, ensure_ascii=False, indent=1), encoding='utf-8')
+        print(out, recipe, spec['note'], sep='\n')
+        if a.analysis != 'none':
+            print(result['steps_text'] if result['ok'] else f"WARNING: {result['error']}")
+        if left:
+            print(f'WARNING: {left} line(s) of the table are not two numbers and were left out')
+        if bad:
+            print('WARNING: points outside the grid:', bad)
+        return
+    spec = json.loads(Path(a.spec).read_text(encoding='utf-8-sig'))
+    if spec.get('mode') == 'figure':            # the digital-figure mode (figure_mode.py); paper specs are unchanged
         if HERE not in sys.path:
             sys.path.insert(0, HERE)
         import figure_mode
-        files, _ = figure_mode.figure(spec, base)
+        files, _ = figure_mode.figure(spec, os.path.splitext(a.out)[0] if a.out else base)
         print('\n'.join(files))
         return
-    out_p = a.out or (base + (' - معاينة.pdf' if a.preview else '.pdf'))
-    out, bad = plot(spec, out_p, a.preview)
+    out_p = a.out or (base + (' - preview.pdf' if a.preview else '.pdf'))
+    out, bad = plot(spec, out_p, a.preview, settings=cfg_settings)
     print(out)
     if bad:
         print('WARNING: points outside the grid (change x0/y0/steps/origin):', bad)
