@@ -12,7 +12,7 @@
 python -m pip install -r requirements.txt
 python graph_on_paper.py examples/spectrum_730V.csv --analysis photo_peak --peak-from 1.5
 ```
-يختار مقياساً مدوّراً يملأ الورقة، ويرسم، ويطبع خطوات الحساب للتقرير (`E1` و`E2` و`FWHM` و`R`). وللخط المستقيم `--analysis linear_fit`، وللرسم بالعرض `--landscape`، ولورقة بيانية حقيقية في الطابعة `--real-paper`. والملف `<الاسم> - graph.json` بجانب الـ PDF فيه كل ما رُسم: عدّله وارسمه ثانية.
+يختار مقياساً مدوّراً يملأ الورقة، ويرسم، ويطبع خطوات الحساب للتقرير (`E1` و`E2` و`FWHM` و`R`). وللخط المستقيم `--analysis linear_fit`، وإن لم يكن x وy أول عمودين `--columns 2,3`، وللرسم بالعرض `--landscape`، ولورقة بيانية حقيقية في الطابعة `--real-paper`. والملف `<الاسم> - graph.json` بجانب الـ PDF فيه كل ما رُسم: عدّله وارسمه ثانية.
 
 صفحة المعايرة مرة لكل طابعة، ثم صحّح `settings.json` بما تقوله المسطرة:
 ```

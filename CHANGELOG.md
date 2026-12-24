@@ -2,6 +2,20 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0 the Python functions may still change between versions; the JSON specs of 0.1.0 keep working.
 
+## 0.3.0 (2026-12-24)
+
+### Added
+- `--columns 2,3` chooses which columns of the table are x and y. A table that begins with the number of each reading (`No., V, I`) could not be drawn before without cutting that column out.
+
+### Fixed
+- **A third column was dropped without a word.** The table `No., V, I` gave a graph of V against the number of the reading, and nothing said so. It now names the two columns it drew.
+- **"The highest reading is not a photopeak" now says what to do**, with a value that works for your readings: `--peak-from 0.2`. Forgetting that option failed on the example of this very program.
+- A `--peak-from` above every reading is an error; it used to be ignored.
+- A Word file, an old `.xls`, a damaged or unfinished `.json`, a file that is not there, and a PDF still open in another program each give one clear line, not a page of Python.
+
+### Changed
+- In Python, `from_table()` returns a list of warnings instead of the number of lines left out.
+
 ## 0.2.0 (2026-12-24)
 
 ### Added

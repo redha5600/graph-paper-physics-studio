@@ -31,7 +31,7 @@ FWHM = ΔE = E2 − E1 = 2.10 − 1.94 = 0.16 volt
 ```
 <p align="center"><img src="docs/images/from_csv.png" alt="The sheet: a gamma spectrum with its photopeak, half height and width marked" width="420"></p>
 
-For a straight line: `--analysis linear_fit`. For x along the long side: `--landscape`. When the sheet in the printer is real graph paper: `--real-paper`. The file `<name> - graph.json` beside the PDF holds everything that was drawn: change it and draw it again.
+Without `--peak-from`, a spectrum with noise at its start is answered with the value to use. For a straight line: `--analysis linear_fit`. When x and y are not the first two columns: `--columns 2,3`. For x along the long side: `--landscape`. When the sheet in the printer is real graph paper: `--real-paper`. The file `<name> - graph.json` beside the PDF holds everything that was drawn: change it and draw it again.
 
 ## Print it at true scale
 Print at **A4, Actual size (100 %)**. Once for each printer, print the calibration page and correct `settings.json` by what your ruler says:
