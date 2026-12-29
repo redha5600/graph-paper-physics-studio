@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner_dark.jpg">
+  <img src="docs/images/banner_light.jpg" alt="Kankoon, beside readings with their error bars, the fitted line and the triangle of its slope">
+</picture>
+
 # Graph Paper & Digital Figure Physics Studio
 
 **English** · [العربية](README.ar.md) · [What is new](CHANGELOG.md) · [All the options](AI_GUIDE.md)
