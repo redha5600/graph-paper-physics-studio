@@ -20,10 +20,17 @@ From a table of lab readings to a graph for the report, in two ways:
 |---|---|
 | ![A sheet of graph paper](docs/images/paper_a4_example.png) | ![A report figure](docs/images/digital_figure_example.png) |
 
+## Get it
+With Python 3.10 or newer and Git (or **Code → Download ZIP** on this page, and open a terminal in the folder):
+```
+git clone https://github.com/redha5600/graph-paper-physics-studio
+cd graph-paper-physics-studio
+python -m pip install -r requirements.txt
+```
+
 ## From your readings to the sheet
 Two columns in a `.csv` or an Excel `.xlsx`, with their titles in the first line (`L.L (volt), C/R`):
 ```
-python -m pip install -r requirements.txt
 python graph_on_paper.py examples/spectrum_730V.csv --analysis photo_peak --peak-from 1.5
 ```
 It chooses a round scale that fills the sheet, draws the graph, and prints the steps:
@@ -53,7 +60,7 @@ python graph_on_paper.py examples/three_voltages.csv --columns 1,2,3,4 --ylabel 
 ```
 <p align="center"><img src="docs/images/three_series.png" alt="Three gamma spectra on one sheet: the photopeak moves right as the high voltage grows" width="420"></p>
 
-The photopeak of a NaI(Tl) detector moves to the right as its high voltage is raised from 730 to 750 V.
+The photopeak of a NaI(Tl) detector moves to the right as its high voltage is raised from 730 to 750 V. Two of these series are shorter than the third: a series is drawn without its empty cells, and the program says how many there were.
 
 ## Print it at true scale
 Print the PDF at **A4, Actual size (100 %)**. Once for each printer, print the calibration page and correct `settings.json` by what your ruler says:
@@ -64,13 +71,17 @@ python graph_on_paper.py --calibrate
 ## Report figures
 ```
 python graph_on_paper.py examples/digital_demo_conductivity.json
-python figure_ai_api.py --input readings.xlsx --out out_plot --kind points --fit linear --xlabel "$10^3/T$" --ylabel "$\ln\sigma$"
+python figure_ai_api.py --input examples/spectrum_730V.csv --out spectrum --kind line+points --peak-from 1.5
 ```
+With `--fit linear` it draws the best straight line. Mathematics goes in the titles between two `$`; in PowerShell and bash write such a title in single quotes, `--xlabel '$10^3/T$'`, or the shell takes `$1` for a variable of its own.
+
 Every key of these files is in [AI_GUIDE.md](AI_GUIDE.md).
 
 ## Good to know
 - The axes of the sheet are linear. For a log graph, put the logarithm in a column of the table, or draw a report figure (`"ylog": true`).
 - Without `--background`, the photopeak is measured from zero, as many laboratory sheets ask.
+- On the sheet the photopeak is worked out as on paper: E1 and E2 are rounded first, and FWHM is their difference (0.16 volt above), with σ = FWHM / 2.36. A report figure rounds nothing on the way, and gives 0.165 for the same readings.
+- E max and P.P are the highest reading, not the top of the smooth curve, which may rise a little above it between two readings.
 - Arabic titles need matplotlib 3.11, which `pip` installs on Python 3.11 or newer.
 
 ## Tests
@@ -82,4 +93,4 @@ The program was tested against the photopeaks of two nuclear laboratory experime
 ## Author
 **Ridha Abbas Ibrahim Al-Musawi**, fourth-year physics student, Al-Nahrain University, Baghdad · ORCID [0009-0002-3692-4670](https://orcid.org/0009-0002-3692-4670) · to cite this program: [CITATION.cff](CITATION.cff)
 
-<sub>Built with the help of an AI assistant.</sub>
+<sub>Kankoon, on the banner, is the name that stands over all my projects. Built with the help of an AI assistant.</sub>

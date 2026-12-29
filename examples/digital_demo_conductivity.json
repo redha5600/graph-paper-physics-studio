@@ -8,7 +8,7 @@
     {
       "title": "Semiconductor Conductivity ($R^2$ Linear Fit)",
       "xlabel": "$10^3/T\\ (\\mathrm{K}^{-1})$",
-      "ylabel": "$\\ln\\sigma\\ (\\Omega^{-1}\\mathrm{m}^{-1})$",
+      "ylabel": "$\\ln(\\sigma\\,/\\,\\Omega^{-1}\\mathrm{m}^{-1})$",
       "legend": "upper right",
       "series": [
         {

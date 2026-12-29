@@ -990,7 +990,7 @@
    "#D62728"
   ]
  ],
- "note": "MATLAB curve.   x: 1 cm = 0.05 volt;  y: 1 cm = 150 counts",
+ "note": "Smooth curve.   x: 1 cm = 0.05 volt;  y: 1 cm = 150 counts",
  "_bell": {
   "mu": 2.9142,
   "sigma": 0.0922,

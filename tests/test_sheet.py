@@ -48,6 +48,12 @@ class Sheet(unittest.TestCase):
             self.assertGreater((max(xs) - min(xs)) / spec["xstep"], 5, (xs, spec["xstep"]))      # more than 5 cm of the 18
             self.assertIn(round(spec["xstep"] / 10 ** math.floor(math.log10(spec["xstep"]) + 1e-9), 6), (1, 2, 2.5, 5))
 
+    def test_the_bell_goes_through_its_three_readings_however_far_apart(self) -> None:
+        for xs in ([1.9, 2.0, 2.1], [1.8, 2.0, 2.4], [1.7, 2.0, 2.05]):
+            mu, sigma, amp = gpc.bell_peak_params(xs, [200, 800, 300], 1)
+            for x, y in zip(xs, [200, 800, 300]):
+                self.assertAlmostEqual(amp * math.exp(-((x - mu) / sigma) ** 2 / 2), y, places=6)
+
     def test_numbers_on_the_axes(self) -> None:
         self.assertEqual([gop.fmt(v) for v in (0.3, 1234567, -40, 2.5)], ["0.3", "1234567", "-40", "2.5"])
         self.assertEqual(float(gop.fmt(2e-7, 1e-7)), 2e-7)

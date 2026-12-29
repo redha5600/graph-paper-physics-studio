@@ -2,6 +2,20 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0 the Python functions may still change between versions; the JSON specs of 0.1.0 keep working.
 
+## 0.4.1 (2026-12-30)
+
+### Fixed
+- **Grouped statistics of measurements lost readings.** The intervals were made for counts; for values such as 1.1, 1.4, 1.7 they left gaps between them, most readings fell in the gaps, and the mean came out below every reading. Whole numbers are grouped as before.
+- **The Gaussian over a histogram of fractions** (`"frac": true`) was as many times too high as there are readings, and over the density (`"draw": "wn"`) too.
+- **The smooth peak through readings that are not equally apart** was too narrow, or too wide: it was worked out as if they were.
+- A report figure from a table whose first column is words or times stopped with "No numeric Y columns". The first column that holds numbers is x now, and what was passed over is named. A line whose x was not a number was left out without being counted.
+- With several series on a sheet, the warning says which one has empty cells; it read as if whole lines were lost.
+- **The title of the y axis was cut at the edge** of some report figures, where the numbers of the axis had become wider after the page was laid out.
+- W max has its unit (volt⁻¹). The axis of the conductivity example reads ln(σ / Ω⁻¹ m⁻¹).
+
+### Changed
+- The README begins with how to get the program, its commands all run on files that are here, and its pictures are what those commands draw.
+
 ## 0.4.0 (2026-12-24)
 
 ### Added

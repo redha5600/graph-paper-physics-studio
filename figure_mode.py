@@ -233,16 +233,24 @@ def parse_clipboard_table(text: str) -> List[List[str]]:
 
 # ------------------------------------------------------------------ analysis
 def interval_stats(values: List[float], k: int = 5) -> Dict[str, Any]:
-    """Grouped statistics: k equal intervals from min(values); width rounded up to include max."""
+    """Grouped statistics in k equal intervals from min(values). Counts (whole numbers): each interval holds its two ends, and the
+    width is a whole number, rounded up to include max. Measurements: the intervals touch, and a value on an edge is in the next one."""
     v = list(values)
     n = len(v)
     if n == 0:
         raise ValueError("interval_stats requires at least one value.")
     k = max(1, int(k))
     lo, hi = min(v), max(v)
-    w = max(1, math.ceil((hi - lo + 1) / k))
-    iv = [(lo + j * w, lo + (j + 1) * w - 1) for j in range(k)]
-    F = [sum(1 for x in v if a <= x <= b) for a, b in iv]
+    if all(float(x).is_integer() for x in v):
+        w = max(1, math.ceil((hi - lo + 1) / k))
+        iv = [(lo + j * w, lo + (j + 1) * w - 1) for j in range(k)]
+        F = [sum(1 for x in v if a <= x <= b) for a, b in iv]
+    else:
+        w = (hi - lo) / k or 1.0
+        iv = [(lo + j * w, lo + (j + 1) * w) for j in range(k)]
+        F = [0] * k
+        for x in v:
+            F[min(k - 1, int((x - lo) / w))] += 1
     X = [(a + b) / 2.0 for a, b in iv]
     mean = sum(f * m for f, m in zip(F, X)) / n
     E = [m - mean for m in X]
@@ -333,6 +341,21 @@ def _try_float(v: Any) -> Optional[float]:
     return f if math.isfinite(f) else None
 
 
+def table_shape(rows: List[List[str]]) -> Dict[str, Any]:
+    """Where the readings of a table are: x (its column, from 0: the first that holds numbers), header, data (the lines under it),
+    left (how many of them give no point), words [(column from 1, its first words)] passed over."""
+    wide = max((len(r) for r in rows), default=0)
+    cell = lambda r, c: _try_float(r[c]) if c < len(r) else None
+    count = [sum(cell(r, c) is not None for r in rows) for c in range(wide)]
+    x = next((c for c in range(wide) if count[c] >= 2), next((c for c in range(wide) if count[c]), 0))
+    header = len(rows) >= 2 and cell(rows[0], x) is None and any(str(c).strip() and _try_float(c) is None for c in rows[0])
+    data = rows[1:] if header else rows
+    left = sum(1 for r in data if cell(r, x) is None or not any(cell(r, c) is not None for c in range(x + 1, wide)))
+    words = [(c + 1, next(str(r[c]).strip() for r in rows if c < len(r) and str(r[c]).strip())) for c in range(wide)
+             if not count[c] and any(c < len(r) and str(r[c]).strip() for r in rows)]
+    return {"x": x, "header": header, "data": data, "left": left, "words": words}
+
+
 def rows_to_figure_spec(
     rows: List[List[str]],
     xlabel: str = "",
@@ -358,20 +381,17 @@ def rows_to_figure_spec(
     """Build a complete mode='figure' specification from table rows (header optional)."""
     if not rows:
         raise ValueError("Table has no rows.")
-    # Auto-detect whether row 0 is a header or numeric data
-    first_nums = sum(1 for c in rows[0] if _try_float(c) is not None)
-    has_header = first_nums < max(1, len(rows[0]) - 0) and len(rows) >= 2 and any(_try_float(c) is None for c in rows[0] if str(c).strip())
-    if has_header:
+    shape = table_shape(rows)
+    data, x_col = shape["data"], shape["x"]
+    if shape["header"]:
         head = [str(c).strip() or f"Col {i+1}" for i, c in enumerate(rows[0])]
-        data = rows[1:]
     else:
         max_c = max(len(r) for r in rows)
-        head = ["x"] + [f"y{i}" for i in range(1, max_c)]
-        data = rows
+        head = ["x" if i == x_col else f"y{i - x_col}" for i in range(max_c)]
 
-    xs = [_try_float(r[0]) if r else None for r in data]
+    xs = [_try_float(r[x_col]) if x_col < len(r) else None for r in data]
     series: List[Dict[str, Any]] = []
-    for j in range(1, len(head)):
+    for j in range(x_col + 1, len(head)):
         pts = [(x, _try_float(r[j])) for x, r in zip(xs, data) if x is not None and j < len(r) and _try_float(r[j]) is not None]
         if not pts:
             continue
@@ -397,7 +417,7 @@ def rows_to_figure_spec(
     leg_val: Any = False if str(legend).lower() in ("none", "false", "off", "") else legend
     panel: Dict[str, Any] = {
         "series": series,
-        "xlabel": xlabel or head[0],
+        "xlabel": xlabel or head[x_col],
         "ylabel": ylabel or (head[1] if len(head) == 2 else ""),
         "xlog": bool(xlog),
         "ylog": bool(ylog),
@@ -531,19 +551,22 @@ def _hist(ax, h: Dict[str, Any], res: Dict[str, Any]) -> None:
     c = col(h.get("color"), 0)
     draw = h.get("draw", "bars")
     lab = sanitize_mathtext(fill(h.get("label"), st))
+    edge = 0.5 if all(float(x).is_integer() for x in h["values"]) else 0.0     # a bar of counts 10 to 14 stands from 9.5 to 14.5
     if draw == "bars":
         hgt = [f / st["n"] for f in st["F"]] if h.get("frac") else st["F"]
-        ax.bar([a - 0.5 for a, _b in st["iv"]], hgt, width=st["w"], align="edge", color=c, alpha=0.28, edgecolor=c, linewidth=0.9, label=lab)
+        ax.bar([a - edge for a, _b in st["iv"]], hgt, width=st["w"], align="edge", color=c, alpha=0.28, edgecolor=c, linewidth=0.9, label=lab)
     elif draw == "points":
         hgt = [f / st["n"] for f in st["F"]] if h.get("frac") else st["F"]
-        ax.plot([a - 0.5 + st["w"] / 2.0 for a, _b in st["iv"]], hgt, "o-", color=c, mfc="white", label=lab)
+        ax.plot([a - edge + st["w"] / 2.0 for a, _b in st["iv"]], hgt, "o-", color=c, mfc="white", label=lab)
     elif draw == "wn":
         ax.plot(st["X"], st["Wn"], "o-", color=c, mfc="white", label=lab)
     g = h.get("gaussian")
     if g and st["sigma"] > 0:
         _, np = _load_mpl()
         xs = np.linspace(st["mean"] - 4 * st["sigma"], st["mean"] + 4 * st["sigma"], 401)
-        ys = np.exp(-((xs - st["mean"]) ** 2) / (2 * st["sigma"] ** 2)) / (st["sigma"] * math.sqrt(2 * math.pi)) * st["n"] * st["w"]
+        ys = np.exp(-((xs - st["mean"]) ** 2) / (2 * st["sigma"] ** 2)) / (st["sigma"] * math.sqrt(2 * math.pi))
+        if draw != "wn":                                              # the density itself; over bars it has their height
+            ys = ys * st["w"] * (1 if h.get("frac") else st["n"])
         ax.plot(xs, ys, color=col(g.get("color"), 1), label=sanitize_mathtext(fill(g.get("label"), st)))
     if h.get("mean_line"):
         ax.axvline(st["mean"], color="#555555", ls="--", lw=0.8)
@@ -666,6 +689,11 @@ def _build_mpl_figure(spec: Dict[str, Any]):
     axs = np.atleast_1d(axs)
     results = [_panel(ax, p) for ax, p in zip(axs, P)]
     fig.tight_layout(pad=0.4, w_pad=1.6)
+    for _ in range(2):                                                # the new size may bring wider numbers (4.5 for 4), which push the title of the axis off the sheet
+        seen = fig.get_tightbbox(fig.canvas.get_renderer())
+        if seen.x0 > -0.01 and seen.y0 > -0.01 and seen.x1 < W + 0.01 and seen.y1 < H + 0.01:
+            break
+        fig.tight_layout(pad=0.4, w_pad=1.6)
     return fig, results
 
 

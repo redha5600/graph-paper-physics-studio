@@ -76,16 +76,16 @@ def bell_peak_params(xs: Sequence[float], ys: Sequence[float], k: int) -> Option
     if c_prev <= 0 or c_mid <= 0 or c_next <= 0:
         return None
     l1, l2, l3 = math.log(c_prev), math.log(c_mid), math.log(c_next)
-    hh = xs[k] - xs[k - 1]
-    if hh <= 0:
+    h1, h2 = xs[k] - xs[k - 1], xs[k + 1] - xs[k]
+    if h1 <= 0 or h2 <= 0:
         return None
-    d2 = l1 - 2 * l2 + l3
-    if d2 >= -1e-12:
+    left, right = (l2 - l1) / h1, (l3 - l2) / h2
+    bend = (right - left) / (h1 + h2)                                 # ln y = l2 + tilt (x - xk) + bend (x - xk)^2, whatever parts the readings
+    if bend * h1 * h2 >= -5e-13:
         return None
-    mu = xs[k] - hh * (l3 - l1) / (2 * d2)
-    s2 = -hh * hh / d2
-    if s2 <= 0:
-        return None
+    tilt = right - bend * h2
+    mu = xs[k] - tilt / (2 * bend)
+    s2 = -1 / (2 * bend)
     amp = math.exp(l2 + (mu - xs[k]) ** 2 / (2 * s2))
     return mu, math.sqrt(s2), amp
 
@@ -196,7 +196,7 @@ def analyse_photo_peak(xs: Sequence[float], ys: Sequence[float], x_min: float = 
         f"R = (ΔE / E max) × 100 % = ({_fmt2(fwhm)} / {emax:.10g}) × 100 % = {res_pct:.1f} %",
         f"Area = 1.064 × A max × FWHM = 1.064 × {pp_s} × {_fmt2(fwhm)} = {area:.1f}",
         f"σ = FWHM / 2.36 = {_fmt2(fwhm)} / 2.36 = {sigma:.3f}{u}",
-        f"W max = 1 / (σ √(2π)) = 1 / ({sigma:.3f} × 2.507) = {wmax:.2f}",
+        f"W max = 1 / (σ √(2π)) = 1 / ({sigma:.3f} × 2.507) = {wmax:.2f}{u + '⁻¹' if u else ''}",
     ]
 
     box_results = [

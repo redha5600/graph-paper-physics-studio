@@ -110,7 +110,7 @@ def build_ai_prompt(
         "أنت تولّد مواصفة رسم علمي رقمي (JSON) لبرنامج الرسام البياني الخاص بي (figure_mode.py).\n"
         f"- الأعمدة المتوفرة في بياناتي: {cols_txt} ({row_count} صفاً).\n"
         + (f"- إعدادات الرسم الحالية: {cur_hint}\n" if cur_hint else "")
-        + "- استخدم صيغ LaTeX المدعومة في Matplotlib STIX داخل العناوين والمحاور ووسيلة الإيضاح (مثل `$10^3/T\\ (\\mathrm{K}^{-1})$` و`$\\bar{x}$` و`$R^2$`). أبقِ نصوص الرسم نفسه بالإنكليزية والرموز العلمية فقط (بدون عربية داخل المحاور).\n"
+        + "- استخدم صيغ LaTeX المدعومة في Matplotlib STIX داخل العناوين والمحاور ووسيلة الإيضاح (مثل `$10^3/T\\ (\\mathrm{K}^{-1})$` و`$\\bar{x}$` و`$R^2$`). العناوين العربية تعمل مع matplotlib 3.11 أو أحدث، ولا تجمع العربية و`$...$` في نص واحد.\n"
         "- أعد لي كائن JSON صالحاً فقط يطابق المخطط التالي (مع `\"mode\": \"figure\"`)، أو شغّل الأداة مباشرةً:\n"
         f"  py -3 \"{script_path}\" --spec spec.json --out out_base\n\n"
         "المخطط:\n```json\n" + schema_s + "\n```\n\n"
@@ -146,7 +146,7 @@ def main() -> int:
 
     import figure_mode as fm
 
-    left_out = 0
+    warn = []
     try:
         if args.stdin:
             spec = json.loads(sys.stdin.read())
@@ -158,7 +158,10 @@ def main() -> int:
         elif args.input:
             ip = Path(args.input)
             rows = fm.read_table_rows(ip)
-            left_out = sum(sum(fm._try_float(c) is not None for c in r) < 2 for r in rows[1:])          # the first line may be the titles
+            shape = fm.table_shape(rows)
+            warn = [f'column {c} ("{said}") is not numbers and was passed over' for c, said in shape["words"]]
+            if shape["left"]:
+                warn.append(f"{shape['left']} line(s) of the table are not numbers and were left out")
             spec = fm.rows_to_figure_spec(
                 rows,
                 xlabel=args.xlabel,
@@ -185,8 +188,8 @@ def main() -> int:
             spec["mode"] = "figure"
         files, res = fm.figure(spec, base)
         said = {"ok": True, "files": files, "results": res}
-        if left_out:
-            said["warning"] = f"{left_out} line(s) of the table are not numbers and were left out"
+        if warn:
+            said["warning"] = "; ".join(warn)
         print(json.dumps(said, ensure_ascii=False, default=float))
         return 0
     except Exception as exc:

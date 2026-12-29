@@ -377,8 +377,10 @@ def from_table(path, analysis='none', peak_from=0.0, landscape=False, real_paper
                     f"\"{t['xlabel'] or 'column 1'}\". For others: --columns 2,3")
     for c, said in t['passed']:
         warn.append(f'column {c} ("{said}") is not numbers and was passed over')
-    if any(r['left'] for r in read):
-        warn.append(f"{max(r['left'] for r in read)} line(s) of the table are not two numbers and were left out")
+    for r, c in zip(read, columns[1:] if columns else (2,)):
+        if r['left']:
+            warn.append(f"{r['left']} line(s) of the table are not two numbers and were left out" if len(read) == 1 else
+                        f"column {c} (\"{r['ylabel'] or c}\"): {r['left']} line(s) with no number in it, and drawn without them")
     if several and not ylabel:
         warn.append('several series and no title for their axis: say what they all are, such as --ylabel "C/R"')
     fig = {**core.default_figure_model(1), 'x': t['x'], 'y': t['y'], 'xlabel': xlabel or t['xlabel'] or 'x', 'ylabel': ylabel or ('y' if several else t['ylabel'] or 'y'),

@@ -12,7 +12,7 @@ python figure_ai_api.py --schema
 python figure_ai_api.py --spec examples/digital_demo_conductivity.json --out out/plot
 
 # Render from Excel (.xlsx) or CSV directly
-python figure_ai_api.py --input readings.xlsx --out out/plot --kind points --marker o --fit linear --width 168 --height 78 --xlabel "$10^3/T\ (\mathrm{K}^{-1})$" --ylabel "$\ln\sigma$"
+python figure_ai_api.py --input readings.xlsx --out out/plot --kind points --marker o --fit linear --width 168 --height 78 --xlabel '$10^3/T\ (\mathrm{K}^{-1})$' --ylabel '$\ln\sigma$'
 ```
 
 - A table straight to a sheet of graph paper: `python graph_on_paper.py readings.csv --analysis photo_peak --peak-from 1.5` (or `linear_fit`). Also `--background 1.7,2.3` (subtract a straight background), `--columns 1,2,3,4` (x and several y on one sheet), `--xlabel`, `--ylabel`. It writes the PDF and `readings - graph.json`, the spec to change and draw again.
@@ -40,6 +40,7 @@ python figure_ai_api.py --input readings.xlsx --out out/plot --kind points --mar
 | `palette` | `"matlab"`, `"vibrant"`, `"classic"`, or `"mono"` |
 | `panels` | 1–3 panels with `series`, `fits` (`linear`/`exp_inv`), `hist`, `spans`, `vlines`, `hlines`, `top_axis`, `xlog`, `ylog` |
 | `series[].kind` | `"points"` (scatter), `"line+points"`, `"line"`, `"bars"`, `"sticks"` |
+| `hist` | `values`, `k` intervals, `draw`, `frac`, `gaussian`. Whole numbers are taken as counts; with any fraction among them the intervals touch |
 | `series[].peak` | `{"from": x_min, "bar": true}` computes `P.P`, `Emax`, `E1`, `E2`, `FWHM`, `R` |
 
 The complete schema: `python figure_ai_api.py --schema`.
