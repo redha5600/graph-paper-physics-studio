@@ -93,4 +93,6 @@ The program was tested against the photopeaks of two nuclear laboratory experime
 ## Author
 **Ridha Abbas Ibrahim Al-Musawi**, fourth-year physics student, Al-Nahrain University, Baghdad · ORCID [0009-0002-3692-4670](https://orcid.org/0009-0002-3692-4670) · to cite this program: [CITATION.cff](CITATION.cff)
 
-<sub>Kankoon, on the banner, is the name that stands over all my projects. Built with the help of an AI assistant.</sub>
+This program was built by artificial intelligence (AI), and I reviewed it.
+
+<sub>Kankoon, on the banner, is the name that stands over all my projects.</sub>
